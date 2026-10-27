@@ -1,0 +1,35 @@
+/*
+ * Display serif for the briefing masthead and country names.
+ *
+ * Files are self-hosted in /public/fonts so the page keeps its editorial
+ * voice offline and behind any passcode gate. Only the weights actually used
+ * by the UI are downloaded by the browser.
+ */
+@font-face {
+  font-family: "Noto Serif SC";
+  src: url("/fonts/NotoSerifSC-600.ttf") format("truetype");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Noto Serif SC";
+  src: url("/fonts/NotoSerifSC-700.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Noto Serif SC";
+  src: url("/fonts/NotoSerifSC-900.ttf") format("truetype");
+  font-weight: 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --font-display-serif: "Noto Serif SC", "Songti SC", "STSong",
+    "Noto Serif CJK SC", "Source Han Serif SC", serif;
+}

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="360" viewBox="0 0 720 360">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0c3328"/><stop offset="1" stop-color="#08201a"/>
+    </linearGradient>
+  </defs>
+  <rect width="720" height="360" rx="22" fill="url(#bg)"/>
+  <rect x="28" y="26" width="664" height="308" rx="14" fill="none" stroke="#7fd6b2" opacity=".28"/>
+  <text x="48" y="62" fill="#7fd6b2" font-family="Helvetica,Arial" font-size="13" letter-spacing="4">RAILWAY E-TICKET · 电子客票</text>
+  <text x="48" y="104" fill="#ffffff" font-family="Helvetica,Arial" font-size="32" font-weight="700">G1373</text>
+  <text x="196" y="102" fill="#8fc7b1" font-family="Helvetica,Arial" font-size="14">中国铁路 · 12306</text>
+  <line x1="48" y1="130" x2="672" y2="130" stroke="#7fd6b2" opacity=".25" stroke-dasharray="5 6"/>
+  <text x="48" y="178" fill="#ffffff" font-family="Helvetica,Arial" font-size="25" font-weight="600">上海虹桥</text>
+  <text x="48" y="202" fill="#8fc7b1" font-family="Helvetica,Arial" font-size="12">SHANGHAI HONGQIAO</text>
+  <path d="M250 186h190" stroke="#7fd6b2" stroke-width="2"/>
+  <path d="M432 186l-15-7v14l15-7z" fill="#bff5de"/>
+  <text x="300" y="172" fill="#8fc7b1" font-family="Helvetica,Arial" font-size="11">08:25</text>
+  <text x="360" y="172" fill="#8fc7b1" font-family="Helvetica,Arial" font-size="11">09:12</text>
+  <text x="540" y="178" fill="#ffffff" font-family="Helvetica,Arial" font-size="25" font-weight="600">杭州东</text>
+  <text x="540" y="202" fill="#8fc7b1" font-family="Helvetica,Arial" font-size="12">HANGZHOU EAST</text>
+  <line x1="48" y1="238" x2="672" y2="238" stroke="#7fd6b2" opacity=".25" stroke-dasharray="5 6"/>
+  <text x="48" y="274" fill="#a9d8c5" font-family="Helvetica,Arial" font-size="13">05车 12A号</text>
+  <text x="190" y="274" fill="#a9d8c5" font-family="Helvetica,Arial" font-size="13">二等座</text>
+  <text x="300" y="274" fill="#a9d8c5" font-family="Helvetica,Arial" font-size="13">2026-11-12</text>
+  <text x="520" y="274" fill="#e2fff2" font-family="Helvetica,Arial" font-size="13">钱钱</text>
+  <text x="48" y="310" fill="#5f9a84" font-family="Helvetica,Arial" font-size="11">ORDER E123456789 · PLEASE BRING YOUR ID</text>
+</svg>

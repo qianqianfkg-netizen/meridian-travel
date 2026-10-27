@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1c2425"/>
+      <stop offset=".42" stop-color="#5d5d52"/>
+      <stop offset=".7" stop-color="#c9916c"/>
+      <stop offset="1" stop-color="#e6c9a1"/>
+    </linearGradient>
+    <radialGradient id="sun" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#d05a42" stop-opacity=".95"/>
+      <stop offset=".65" stop-color="#d05a42" stop-opacity=".65"/>
+      <stop offset="1" stop-color="#d05a42" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="hill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#36413d"/>
+      <stop offset="1" stop-color="#1a201f"/>
+    </linearGradient>
+    <linearGradient id="gate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#a33f2d"/>
+      <stop offset="1" stop-color="#6d2720"/>
+    </linearGradient>
+    <filter id="grain">
+      <feTurbulence type="fractalNoise" baseFrequency=".75" numOctaves="3" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+      <feComponentTransfer><feFuncA type="linear" slope=".09"/></feComponentTransfer>
+      <feBlend in="SourceGraphic" mode="multiply"/>
+    </filter>
+  </defs>
+  <rect width="1600" height="1000" fill="url(#sky)"/>
+  <circle cx="1050" cy="640" r="330" fill="url(#sun)"/>
+  <circle cx="1050" cy="640" r="86" fill="#dd6b4f" opacity=".8"/>
+  <path d="M0 720 L250 610 L420 670 L620 560 L860 690 L1050 630 L1280 720 L1450 660 L1600 720 L1600 1000 L0 1000Z" fill="#2b3533" opacity=".85"/>
+  <path d="M0 800 L230 730 L460 790 L700 700 L930 790 L1180 730 L1400 810 L1600 760 L1600 1000 L0 1000Z" fill="url(#hill)"/>
+  <g opacity=".92">
+    <path d="M960 1000 L1010 585 L1074 585 L1124 1000Z" fill="#101514" opacity=".35"/>
+    <path d="M300 1000 L300 615 L700 615 L700 1000" fill="none" stroke="url(#gate)" stroke-width="22"/>
+    <rect x="260" y="580" width="480" height="30" rx="8" fill="url(#gate)"/>
+    <rect x="240" y="530" width="520" height="26" rx="7" fill="#8c3528"/>
+    <rect x="356" y="615" width="18" height="385" fill="#7d2f24"/>
+    <rect x="626" y="615" width="18" height="385" fill="#7d2f24"/>
+    <rect x="330" y="700" width="340" height="18" fill="#8c3528"/>
+    <path d="M700 670 Q790 620 900 690" stroke="#7d2f24" stroke-width="9" fill="none" opacity=".5"/>
+    <path d="M310 660 Q220 620 150 660" stroke="#7d2f24" stroke-width="9" fill="none" opacity=".45"/>
+  </g>
+  <g fill="#0e1211">
+    <path d="M0 880 Q100 800 180 880 Q240 820 320 890 L320 1000 L0 1000Z" opacity=".75"/>
+    <path d="M1150 900 Q1250 820 1340 890 Q1430 810 1540 900 L1600 920 L1600 1000 L1120 1000Z" opacity=".8"/>
+  </g>
+  <g font-family="Iowan Old Style, Palatino, serif" fill="#f4eadb">
+    <text x="92" y="160" font-size="28" letter-spacing="12" opacity=".75">KYOTO</text>
+    <text x="92" y="230" font-size="64" letter-spacing="4">秋日物见</text>
+    <text x="92" y="278" font-size="18" letter-spacing="5" opacity=".6">35.0116° N · 135.7681° E</text>
+  </g>
+  <rect x="70" y="120" width="2" height="180" fill="#e6c9a1" opacity=".55"/>
+  <rect width="1600" height="1000" filter="url(#grain)" opacity=".55"/>
+</svg>

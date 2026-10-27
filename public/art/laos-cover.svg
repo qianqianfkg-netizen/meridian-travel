@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000">
+<defs>
+<linearGradient id="dawn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#232f2d"/><stop offset=".48" stop-color="#7d7a63"/><stop offset=".74" stop-color="#d2a06d"/><stop offset="1" stop-color="#f0d4ab"/></linearGradient>
+<linearGradient id="river" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b79b72"/><stop offset="1" stop-color="#3b4a44"/></linearGradient>
+<filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".8" numOctaves="3"/><feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncA type="linear" slope=".08"/></feComponentTransfer><feBlend in="SourceGraphic" mode="multiply"/></filter>
+</defs>
+<rect width="1600" height="1000" fill="url(#dawn)"/>
+<circle cx="980" cy="600" r="88" fill="#e8b77d" opacity=".7"/>
+<path d="M0 640 L230 520 L430 620 L660 470 L900 610 L1120 500 L1340 630 L1600 540 L1600 760 L0 760Z" fill="#2d3934" opacity=".75"/>
+<path d="M0 760 Q400 700 780 770 T1600 760 L1600 1000 L0 1000Z" fill="url(#river)" opacity=".7"/>
+<g fill="#161d1a">
+<path d="M1040 800 L1040 540 L1140 540 L1140 800 Z" opacity=".55"/>
+<path d="M960 540 L1090 420 L1220 540 L1160 540 L1090 480 L1020 540Z" fill="#2b1f16"/>
+<path d="M1090 420 L1090 300 L1102 300 L1102 430Z" fill="#2b1f16"/>
+</g>
+<g fill="none" stroke="#2f1f15" stroke-width="4" opacity=".7">
+<path d="M180 1000 L180 720 M250 1000 L250 700 M320 1000 L320 730" />
+</g>
+<g fill="#d8b57b" opacity=".7"><circle cx="190" cy="700" r="22"/><circle cx="260" cy="680" r="18"/><circle cx="330" cy="710" r="20"/></g>
+<g font-family="Iowan Old Style, Palatino, serif" fill="#f4eadb">
+<text x="92" y="160" font-size="28" letter-spacing="12" opacity=".75">LAOS</text>
+<text x="92" y="230" font-size="62" letter-spacing="4">湄公河的慢</text>
+<text x="92" y="278" font-size="18" letter-spacing="5" opacity=".55">17.9757° N · 102.6331° E</text>
+</g>
+<rect x="70" y="120" width="2" height="180" fill="#f4eadb" opacity=".45"/>
+<g fill="none" stroke="#f4eadb" stroke-opacity=".18" stroke-width="2">
+<path d="M-40 900 Q180 800 380 880 T820 840 T1260 900 T1660 850"/>
+<path d="M-40 830 Q200 730 420 810 T860 770 T1300 830 T1660 780"/>
+<path d="M-40 960 Q240 870 520 930 T1000 900 T1440 950 T1660 920"/>
+</g>
+<rect width="1600" height="1000" filter="url(#grain)" opacity=".55"/>
+</svg>

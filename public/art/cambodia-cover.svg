@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000">
+<defs>
+<linearGradient id="kh-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#12211c"/><stop offset=".42" stop-color="#4e5c3f"/><stop offset=".72" stop-color="#c1945a"/><stop offset="1" stop-color="#e8ca93"/></linearGradient>
+<linearGradient id="kh-water" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5c6448"/><stop offset="1" stop-color="#131c18"/></linearGradient>
+<filter id="kh-grain"><feTurbulence type="fractalNoise" baseFrequency=".8" numOctaves="3"/><feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncA type="linear" slope=".08"/></feComponentTransfer><feBlend in="SourceGraphic" mode="multiply"/></filter>
+</defs>
+<rect width="1600" height="1000" fill="url(#kh-sky)"/>
+<circle cx="1210" cy="520" r="78" fill="#f4d79c" opacity=".7"/>
+<g fill="#2d3a2c" opacity=".85">
+<path d="M230 660 L230 430 L268 370 L306 430 L306 660Z"/>
+<path d="M300 660 L300 470 L330 420 L360 470 L360 660Z"/>
+<path d="M380 660 L380 390 L430 310 L480 390 L480 660Z"/>
+<path d="M480 660 L480 470 L510 420 L540 470 L540 660Z"/>
+<path d="M560 660 L560 500 L585 460 L610 500 L610 660Z"/>
+</g>
+<g fill="#1b2620">
+<path d="M180 660 Q230 620 280 660 L280 700 L180 700Z"/>
+<path d="M1080 680 Q1130 640 1180 680 L1180 720 L1080 720Z"/>
+<path d="M1240 690 Q1285 655 1330 690 L1330 730 L1240 730Z"/>
+</g>
+<path d="M0 700 Q300 670 620 700 T1240 690 T1600 710 L1600 1000 L0 1000Z" fill="url(#kh-water)"/>
+<g fill="none" stroke="#d9b478" stroke-opacity=".35" stroke-width="3">
+<path d="M120 790 Q280 760 440 790"/><path d="M540 850 Q740 815 940 850"/><path d="M1010 800 Q1190 770 1370 800"/>
+</g>
+<g fill="#3d4b36" opacity=".9">
+<ellipse cx="760" cy="760" rx="46" ry="12"/><ellipse cx="790" cy="770" rx="54" ry="14"/><path d="M760 745 Q770 715 786 738 Q796 712 806 744Z"/>
+</g>
+<g font-family="Iowan Old Style, Palatino, serif" fill="#f7efdd">
+<text x="92" y="160" font-size="28" letter-spacing="12" opacity=".78">CAMBODIA</text>
+<text x="92" y="232" font-size="64" letter-spacing="4">石头与缝纫机</text>
+<text x="92" y="280" font-size="18" letter-spacing="5" opacity=".6">11.5564° N · 104.9282° E</text>
+</g>
+<rect x="70" y="120" width="2" height="180" fill="#f7efdd" opacity=".45"/>
+<rect width="1600" height="1000" filter="url(#kh-grain)" opacity=".55"/>
+</svg>

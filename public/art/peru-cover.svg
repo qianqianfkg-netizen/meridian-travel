@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000">
+<defs>
+<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b2733"/><stop offset=".5" stop-color="#8d6b5c"/><stop offset=".78" stop-color="#dca477"/><stop offset="1" stop-color="#efd0ab"/></linearGradient>
+<linearGradient id="mtn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4d5b54"/><stop offset="1" stop-color="#1b2421"/></linearGradient>
+<filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".8" numOctaves="3"/><feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncA type="linear" slope=".08"/></feComponentTransfer><feBlend in="SourceGraphic" mode="multiply"/></filter>
+</defs>
+<rect width="1600" height="1000" fill="url(#sky)"/>
+<circle cx="1180" cy="650" r="72" fill="#e8b47d" opacity=".6"/>
+<g fill="#c28e63" opacity=".45"><ellipse cx="280" cy="360" rx="180" ry="18"/><ellipse cx="1000" cy="260" rx="240" ry="14"/><ellipse cx="1350" cy="430" rx="120" ry="10"/></g>
+<path d="M0 620 L260 390 L430 540 L620 300 L820 560 L1020 420 L1230 620 L1420 500 L1600 640 L1600 1000 L0 1000Z" fill="#2b3732"/>
+<path d="M0 740 L260 600 L520 710 L760 590 L1020 740 L1280 640 L1600 760 L1600 1000 L0 1000Z" fill="url(#mtn)"/>
+<g fill="none" stroke="#d9b58d" stroke-opacity=".38" stroke-width="3">
+<path d="M100 1000 Q180 840 280 790 Q390 840 460 1000"/><path d="M380 1000 Q460 860 540 810 Q640 860 700 1000"/><path d="M760 1000 Q850 850 940 800 Q1040 860 1090 1000"/><path d="M1150 1000 Q1220 870 1310 820 Q1400 870 1450 1000"/>
+</g>
+<g fill="#121917">
+<path d="M0 900 L250 780 L470 880 L700 800 L950 900 L1180 810 L1410 900 L1600 850 L1600 1000 L0 1000Z" opacity=".8"/>
+</g>
+<g font-family="Iowan Old Style, Palatino, serif" fill="#f4eadb">
+<text x="92" y="160" font-size="28" letter-spacing="12" opacity=".75">PERU</text>
+<text x="92" y="230" font-size="62" letter-spacing="4">安第斯的折叠</text>
+<text x="92" y="278" font-size="18" letter-spacing="5" opacity=".55">12.0464° S · 77.0428° W</text>
+</g>
+<rect x="70" y="120" width="2" height="180" fill="#f4eadb" opacity=".45"/>
+<rect width="1600" height="1000" filter="url(#grain)" opacity=".55"/>
+</svg>

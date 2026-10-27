@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="360" viewBox="0 0 720 360">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f2a43"/><stop offset=".55" stop-color="#123a5c"/><stop offset="1" stop-color="#0b1b2b"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#71c7f2"/><stop offset="1" stop-color="#d9f2ff"/>
+    </linearGradient>
+  </defs>
+  <rect width="720" height="360" rx="22" fill="url(#bg)"/>
+  <circle cx="640" cy="60" r="110" fill="#ffffff" opacity=".035"/>
+  <circle cx="660" cy="300" r="140" fill="#71c7f2" opacity=".05"/>
+  <text x="42" y="58" fill="#7fa7c4" font-family="Helvetica,Arial" font-size="13" letter-spacing="5">BOARDING PASS · 登机牌</text>
+  <text x="42" y="104" fill="#ffffff" font-family="Helvetica,Arial" font-size="34" font-weight="700">MU 515</text>
+  <text x="210" y="102" fill="#9dc2dd" font-family="Helvetica,Arial" font-size="15">CHINA EASTERN</text>
+  <line x1="42" y1="132" x2="678" y2="132" stroke="#ffffff" opacity=".16" stroke-dasharray="6 7"/>
+  <text x="42" y="178" fill="#7fa7c4" font-family="Helvetica,Arial" font-size="11" letter-spacing="3">FROM</text>
+  <text x="42" y="214" fill="#ffffff" font-family="Helvetica,Arial" font-size="27" font-weight="600">PVG</text>
+  <text x="42" y="238" fill="#9dc2dd" font-family="Helvetica,Arial" font-size="12">上海浦东 · T1</text>
+  <path d="M250 205h190" stroke="url(#accent)" stroke-width="2"/>
+  <path d="M432 205l-16-7v14l16-7z" fill="#d9f2ff"/>
+  <text x="300" y="190" fill="#8fbcd6" font-family="Helvetica,Arial" font-size="11">09:05</text>
+  <text x="356" y="190" fill="#8fbcd6" font-family="Helvetica,Arial" font-size="11">12:20</text>
+  <text x="538" y="178" fill="#7fa7c4" font-family="Helvetica,Arial" font-size="11" letter-spacing="3">TO</text>
+  <text x="538" y="214" fill="#ffffff" font-family="Helvetica,Arial" font-size="27" font-weight="600">KIX</text>
+  <text x="538" y="238" fill="#9dc2dd" font-family="Helvetica,Arial" font-size="12">大阪关西 · T1</text>
+  <line x1="42" y1="268" x2="678" y2="268" stroke="#ffffff" opacity=".16" stroke-dasharray="6 7"/>
+  <text x="42" y="304" fill="#8fbcd6" font-family="Helvetica,Arial" font-size="12">SEAT 32A</text>
+  <text x="180" y="304" fill="#8fbcd6" font-family="Helvetica,Arial" font-size="12">CLASS Y</text>
+  <text x="300" y="304" fill="#8fbcd6" font-family="Helvetica,Arial" font-size="12">2026-11-12</text>
+  <text x="500" y="304" fill="#cfe8f7" font-family="Helvetica,Arial" font-size="12">SAMPLE PASSENGER</text>
+  <text x="42" y="330" fill="#5f87a3" font-family="Helvetica,Arial" font-size="10">CONFIRMATION MU7K2P</text>
+</svg>

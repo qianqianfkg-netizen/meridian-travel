@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000">
+<defs>
+<linearGradient id="ke-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a1c1a"/><stop offset=".4" stop-color="#8a4a2c"/><stop offset=".7" stop-color="#d98a4a"/><stop offset="1" stop-color="#f3cf94"/></linearGradient>
+<linearGradient id="ke-land" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9a6a3c"/><stop offset="1" stop-color="#2a1e16"/></linearGradient>
+<filter id="ke-grain"><feTurbulence type="fractalNoise" baseFrequency=".8" numOctaves="3"/><feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncA type="linear" slope=".08"/></feComponentTransfer><feBlend in="SourceGraphic" mode="multiply"/></filter>
+</defs>
+<rect width="1600" height="1000" fill="url(#ke-sky)"/>
+<circle cx="1180" cy="500" r="108" fill="#f7d493" opacity=".82"/>
+<g fill="#3d2a22" opacity=".5">
+<path d="M0 600 L220 430 L420 590 L640 400 L880 610 L1120 470 L1360 620 L1600 520 L1600 1000 L0 1000Z"/>
+</g>
+<path d="M0 700 Q400 640 800 700 T1600 680 L1600 1000 L0 1000Z" fill="url(#ke-land)"/>
+<g fill="#1d1510">
+<path d="M420 690 L420 560 Q440 520 460 560 L460 690Z"/>
+<path d="M400 560 Q430 500 520 520 Q600 500 640 560 Q560 545 400 560Z"/>
+<path d="M1080 680 L1080 590 Q1095 560 1110 590 L1110 680Z"/>
+<path d="M1065 595 Q1090 550 1140 562 Q1180 552 1200 595 Q1140 582 1065 595Z"/>
+</g>
+<g fill="none" stroke="#2b1d14" stroke-width="5" stroke-opacity=".8">
+<path d="M700 720 Q760 690 820 720"/><path d="M860 735 Q920 705 980 735"/>
+</g>
+<g fill="none" stroke="#f3cf94" stroke-opacity=".3" stroke-width="3">
+<path d="M140 820 Q340 790 540 820"/><path d="M760 870 Q960 840 1160 870"/><path d="M1220 810 Q1380 785 1520 810"/>
+</g>
+<g font-family="Iowan Old Style, Palatino, serif" fill="#f9efdd">
+<text x="92" y="160" font-size="28" letter-spacing="12" opacity=".78">KENYA</text>
+<text x="92" y="232" font-size="64" letter-spacing="4">草原上的账本</text>
+<text x="92" y="280" font-size="18" letter-spacing="5" opacity=".6">1.2921° S · 36.8219° E</text>
+</g>
+<rect x="70" y="120" width="2" height="180" fill="#f9efdd" opacity=".45"/>
+<rect width="1600" height="1000" filter="url(#ke-grain)" opacity=".55"/>
+</svg>

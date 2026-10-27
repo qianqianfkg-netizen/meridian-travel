@@ -1,0 +1,951 @@
+@import "maplibre-gl/dist/maplibre-gl.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --font-sans: "SF Pro Text", "SF Pro Display", "Helvetica Neue", "PingFang SC";
+    --font-serif: "Iowan Old Style", "Palatino Linotype", "Songti SC";
+    --background: 40 24% 97%;
+    --foreground: 140 8% 9%;
+    --card: 40 30% 99%;
+    --card-foreground: 140 8% 9%;
+    --popover: 40 30% 99%;
+    --popover-foreground: 140 8% 9%;
+    --primary: 140 8% 10%;
+    --primary-foreground: 40 30% 98%;
+    --secondary: 40 14% 93%;
+    --secondary-foreground: 140 8% 16%;
+    --muted: 40 14% 94%;
+    --muted-foreground: 140 4% 42%;
+    --accent: 40 18% 91%;
+    --accent-foreground: 140 8% 12%;
+    --destructive: 0 65% 48%;
+    --border: 40 11% 87%;
+    --input: 40 11% 85%;
+    --ring: 14 62% 51%;
+    --ink: 140 8% 10%;
+    --paper: 40 24% 97%;
+    --clay: 14 62% 51%;
+    --moss: 100 15% 38%;
+    --sky: 200 35% 48%;
+    --radius: 0.75rem;
+  }
+
+  .dark {
+    --background: 150 6% 6%;
+    --foreground: 40 18% 92%;
+    --card: 150 5% 8.5%;
+    --card-foreground: 40 18% 92%;
+    --popover: 150 5% 9%;
+    --popover-foreground: 40 18% 92%;
+    --primary: 40 25% 94%;
+    --primary-foreground: 150 8% 8%;
+    --secondary: 150 5% 13%;
+    --secondary-foreground: 40 14% 88%;
+    --muted: 150 5% 13%;
+    --muted-foreground: 40 6% 60%;
+    --accent: 150 5% 15%;
+    --accent-foreground: 40 18% 92%;
+    --destructive: 0 55% 55%;
+    --border: 150 5% 17%;
+    --input: 150 5% 20%;
+    --ring: 14 68% 58%;
+    --ink: 40 20% 92%;
+    --paper: 150 6% 6%;
+    --clay: 14 68% 58%;
+    --moss: 100 18% 54%;
+    --sky: 200 38% 62%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    font-feature-settings: "ss01" on, "cv01" on, "cv11" on;
+  }
+
+  ::selection {
+    background: hsl(var(--clay) / 0.22);
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-feature-settings: "ss01" on;
+    letter-spacing: -0.02em;
+  }
+
+  button,
+  a,
+  input {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring) / 0.65);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .surface {
+    @apply rounded-2xl border border-border/80 bg-card shadow-card;
+  }
+
+  .surface-flat {
+    @apply rounded-2xl border border-border/70 bg-card;
+  }
+
+  .eyebrow {
+    @apply font-mono text-[10px] uppercase tracking-[0.22em] text-muted-foreground;
+  }
+
+  .hairline {
+    @apply border-border/70;
+  }
+
+  .noise {
+    position: relative;
+  }
+
+  .noise::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.035;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    border-radius: inherit;
+    mix-blend-mode: multiply;
+  }
+
+  .paper-grid {
+    background-image:
+      linear-gradient(to right, hsl(var(--border) / 0.4) 1px, transparent 1px),
+      linear-gradient(to bottom, hsl(var(--border) / 0.4) 1px, transparent 1px);
+    background-size: 32px 32px;
+  }
+
+  .thin-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--muted-foreground) / 0.3) transparent;
+  }
+
+  .thin-scroll::-webkit-scrollbar {
+    height: 6px;
+    width: 6px;
+  }
+
+  .thin-scroll::-webkit-scrollbar-thumb {
+    background: hsl(var(--muted-foreground) / 0.25);
+    border-radius: 999px;
+  }
+
+  .thin-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .text-balance {
+    text-wrap: balance;
+  }
+
+  .text-pretty {
+    text-wrap: pretty;
+  }
+
+  .serif {
+    font-family: var(--font-serif), Iowan Old Style, Palatino Linotype, Songti SC,
+      serif;
+  }
+
+  .glass {
+    background: hsl(var(--background) / 0.72);
+    backdrop-filter: blur(20px) saturate(140%);
+    -webkit-backdrop-filter: blur(20px) saturate(140%);
+  }
+
+  .dark .noise::after {
+    mix-blend-mode: screen;
+    opacity: 0.025;
+  }
+
+  .maplibregl-ctrl-group {
+    background: hsl(var(--card) / 0.9) !important;
+    border: 1px solid hsl(var(--border)) !important;
+    box-shadow: 0 8px 24px -16px rgba(0, 0, 0, 0.3) !important;
+    border-radius: 10px !important;
+    overflow: hidden;
+  }
+
+  .maplibregl-ctrl-group button {
+    width: 30px !important;
+    height: 30px !important;
+  }
+
+  .dark .maplibregl-ctrl-group button span {
+    filter: invert(1);
+  }
+
+  .maplibregl-ctrl-attrib {
+    font-size: 9px !important;
+    background: hsl(var(--background) / 0.55) !important;
+  }
+
+  .dark .maplibregl-ctrl-attrib {
+    color: hsl(var(--muted-foreground)) !important;
+  }
+
+  .maplibregl-ctrl-attrib a {
+    color: inherit !important;
+  }
+
+  .map-fade::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    box-shadow: inset 0 0 60px 20px hsl(var(--background) / 0.35);
+    border-radius: inherit;
+  }
+
+  .dotted-divider {
+    background-image: radial-gradient(
+      circle,
+      hsl(var(--muted-foreground) / 0.45) 0.7px,
+      transparent 0.8px
+    );
+    background-size: 6px 6px;
+    background-repeat: repeat-x;
+    height: 1px;
+  }
+}
+
+@layer utilities {
+  .animation-delay-100 {
+    animation-delay: 100ms;
+  }
+  .animation-delay-200 {
+    animation-delay: 200ms;
+  }
+  .animation-delay-300 {
+    animation-delay: 300ms;
+  }
+  .writing-vertical {
+    writing-mode: vertical-rl;
+  }
+}
+
+.meridian-stop {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  transform: translateY(-2px);
+}
+
+.meridian-stop__dot {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  border-radius: 999px;
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
+  border: 1.5px solid hsl(var(--foreground) / 0.75);
+  box-shadow: 0 4px 12px rgba(10, 12, 10, 0.22);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9px;
+  font-weight: 600;
+  transition: all 0.2s ease;
+}
+
+.meridian-stop__label {
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 5px;
+  background: hsl(var(--card) / 0.9);
+  padding: 2px 5px;
+  color: hsl(var(--foreground));
+  font-size: 8px;
+  letter-spacing: 0.02em;
+  box-shadow: 0 2px 8px rgba(10, 12, 10, 0.12);
+  opacity: 0;
+  transform: translateX(-4px);
+  transition: all 0.2s ease;
+}
+
+.meridian-stop:hover .meridian-stop__label,
+.meridian-stop--active .meridian-stop__label {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.meridian-stop--active .meridian-stop__dot {
+  background: #d05a42;
+  border-color: #d05a42;
+  color: #fff;
+  transform: scale(1.12);
+}
+
+.meridian-stop:hover .meridian-stop__dot {
+  transform: scale(1.08);
+}
+
+/* ------------------------------------------------------------------ */
+/* Module 4 — four-family map pins                                     */
+/* ------------------------------------------------------------------ */
+
+.meridian-pin {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  transform: translateY(-2px);
+  transition: transform 0.18s ease;
+}
+
+.meridian-pin:hover {
+  transform: translateY(-3px) scale(1.04);
+  z-index: 6;
+}
+
+.meridian-pin__dot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  box-shadow:
+    0 0 0 1px rgba(10, 12, 10, 0.12),
+    0 6px 16px rgba(10, 12, 10, 0.25);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  color: #fff;
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.meridian-pin__glyph {
+  line-height: 1;
+}
+
+.meridian-pin__badge {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  display: grid;
+  place-items: center;
+  min-width: 12px;
+  height: 12px;
+  padding: 0 2px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  background: #fffdf8;
+  color: #44403c;
+  font-size: 7px;
+  font-weight: 600;
+}
+
+.meridian-pin--attraction .meridian-pin__dot {
+  background: linear-gradient(160deg, #2f5fd0, #1d3f9e);
+  border-radius: 999px;
+}
+
+.meridian-pin--restaurant .meridian-pin__dot {
+  background: linear-gradient(160deg, #e39a2d, #b9690b);
+  border-radius: 8px;
+}
+
+.meridian-pin--hotel-prev .meridian-pin__dot {
+  background: linear-gradient(160deg, #efece7, #d6d0c7);
+  color: #57534e;
+  border-radius: 8px;
+  border-color: rgba(120, 113, 108, 0.45);
+}
+
+.meridian-pin--hotel-next .meridian-pin__dot {
+  background: linear-gradient(160deg, #7c4bd6, #4c1d95);
+  border-radius: 8px;
+}
+
+.meridian-pin__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 180px;
+  overflow: hidden;
+  white-space: nowrap;
+  border-radius: 6px;
+  background: hsl(var(--card) / 0.94);
+  padding: 2px 5px;
+  color: hsl(var(--foreground));
+  font-size: 8px;
+  letter-spacing: 0.01em;
+  box-shadow: 0 2px 8px rgba(10, 12, 10, 0.14);
+  opacity: 0;
+  transform: translateX(-4px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.meridian-pin__label b {
+  font-weight: 600;
+  color: hsl(var(--muted-foreground));
+  font-size: 7px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.meridian-pin__label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.meridian-pin__label em {
+  font-style: normal;
+  color: #b45309;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 7px;
+}
+
+.meridian-pin:hover .meridian-pin__label,
+.meridian-pin--active .meridian-pin__label {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.meridian-pin--active {
+  z-index: 5;
+}
+
+.meridian-pin--active .meridian-pin__dot,
+.meridian-pin--selected .meridian-pin__dot {
+  transform: scale(1.18);
+  box-shadow:
+    0 0 0 3px rgba(255, 253, 248, 0.85),
+    0 0 0 5px rgba(208, 90, 66, 0.45),
+    0 10px 22px rgba(10, 12, 10, 0.3);
+}
+
+.meridian-pin--hotel-prev.meridian-pin--active .meridian-pin__dot,
+.meridian-pin--hotel-next.meridian-pin--active .meridian-pin__dot {
+  box-shadow:
+    0 0 0 3px rgba(255, 253, 248, 0.85),
+    0 0 0 5px rgba(124, 75, 214, 0.4),
+    0 10px 22px rgba(10, 12, 10, 0.3);
+}
+
+/* Soft CSS filter keeps vector/raster streets calm and readable. */
+.meridian-map--street .maplibregl-canvas {
+  filter: saturate(0.92) contrast(1.02) brightness(1.015);
+}
+
+.meridian-map--dark .maplibregl-canvas {
+  filter: brightness(0.96) contrast(1.05);
+}
+
+.timeline-flash {
+  animation: timeline-flash 1.5s ease;
+}
+
+@keyframes timeline-flash {
+  0% {
+    box-shadow: 0 0 0 0 rgba(208, 90, 66, 0.55);
+  }
+  30% {
+    box-shadow: 0 0 0 5px rgba(208, 90, 66, 0.22);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(208, 90, 66, 0);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Read-only itinerary print view                                      */
+/* ------------------------------------------------------------------ */
+
+@media print {
+  body {
+    background: #fff !important;
+  }
+
+  body > * {
+    visibility: hidden;
+  }
+
+  .journey-print-area,
+  .journey-print-area * {
+    visibility: visible;
+  }
+
+  [data-testid="journey-preview"] {
+    position: fixed !important;
+    inset: 0 !important;
+    width: auto !important;
+    max-width: none !important;
+    max-height: none !important;
+    transform: none !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #fff !important;
+  }
+
+  .journey-print-area {
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 9999 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: #fff !important;
+    color: #111 !important;
+  }
+
+  .journey-print-area .rounded-xl {
+    break-inside: avoid;
+    border-color: #ddd !important;
+    background: #fff !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  @page {
+    margin: 14mm;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Module 5 — calibration globe                                        */
+/* ------------------------------------------------------------------ */
+
+.globe-canvas {
+  background: #030708;
+  isolation: isolate;
+}
+
+.globe-canvas__stars {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  opacity: 0.06;
+  background-image:
+    radial-gradient(1.4px 1.4px at 12% 18%, rgba(255, 255, 255, 0.9), transparent 60%),
+    radial-gradient(1px 1px at 68% 12%, rgba(255, 255, 255, 0.7), transparent 60%),
+    radial-gradient(1.2px 1.2px at 32% 64%, rgba(197, 235, 226, 0.85), transparent 60%),
+    radial-gradient(1px 1px at 84% 48%, rgba(255, 255, 255, 0.6), transparent 60%),
+    radial-gradient(0.9px 0.9px at 52% 82%, rgba(255, 255, 255, 0.7), transparent 60%),
+    radial-gradient(1.6px 1.6px at 92% 86%, rgba(224, 122, 95, 0.55), transparent 60%),
+    radial-gradient(1.1px 1.1px at 6% 78%, rgba(255, 255, 255, 0.55), transparent 60%);
+  background-size:
+    340px 340px,
+    460px 460px,
+    520px 520px,
+    380px 380px,
+    600px 600px,
+    720px 720px,
+    440px 440px;
+  transition: opacity 0.9s ease;
+  animation: globe-stars-drift 160s linear infinite;
+}
+
+.globe-canvas--polar .globe-canvas__stars {
+  opacity: 0.6;
+}
+
+@keyframes globe-stars-drift {
+  from {
+    background-position: 0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0 0;
+  }
+  to {
+    background-position: 340px 170px, -460px 230px, 260px -260px, -190px 190px,
+      300px 300px, -360px -180px, 220px -220px;
+  }
+}
+
+.globe-canvas__vignette {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background:
+    radial-gradient(circle at 50% 44%, transparent 42%, rgba(2, 6, 6, 0.5) 100%),
+    linear-gradient(to bottom, rgba(2, 6, 6, 0.35), transparent 18%, transparent 82%, rgba(2, 6, 6, 0.42));
+}
+
+.globe-canvas--polar .globe-canvas__vignette {
+  background:
+    radial-gradient(circle at 50% 44%, transparent 36%, rgba(1, 4, 6, 0.62) 100%),
+    linear-gradient(to bottom, rgba(1, 4, 6, 0.5), transparent 20%, transparent 80%, rgba(1, 4, 6, 0.55));
+}
+
+.globe-canvas__grain {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  opacity: 0.035;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
+}
+
+/* merged album card — low zoom */
+.globe-cluster-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  max-width: 300px;
+  padding: 5px 11px 5px 5px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 15px;
+  background: rgba(6, 16, 14, 0.82);
+  color: #fff;
+  text-align: left;
+  cursor: pointer;
+  box-shadow:
+    0 20px 48px -20px rgba(0, 0, 0, 0.85),
+    0 0 0 4px rgba(3, 8, 7, 0.18);
+  backdrop-filter: blur(14px) saturate(1.1);
+  transition: border-color 0.22s ease, box-shadow 0.22s ease;
+}
+
+.globe-cluster-card:hover {
+  border-color: rgba(224, 122, 95, 0.55);
+  box-shadow:
+    0 26px 60px -22px rgba(0, 0, 0, 0.9),
+    0 0 0 4px rgba(224, 122, 95, 0.12);
+  z-index: 6;
+}
+
+.globe-cluster-card::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -7px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: #e07a5f;
+  box-shadow: 0 0 10px rgba(224, 122, 95, 0.85);
+  transform: translateX(-50%);
+}
+
+.globe-cluster-card__cover {
+  position: relative;
+  flex: 0 0 48px;
+  width: 48px;
+  height: 48px;
+  overflow: hidden;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.38);
+  background:
+    radial-gradient(circle at 32% 28%, rgba(224, 122, 95, 0.5), transparent 60%),
+    #101b18;
+  box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.35);
+}
+
+.globe-cluster-card__cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: saturate(0.9) brightness(0.9);
+  transition: transform 0.6s ease;
+}
+
+.globe-cluster-card:hover .globe-cluster-card__cover img {
+  transform: scale(1.1);
+}
+
+.globe-cluster-card__stack {
+  position: absolute;
+  inset: 0;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.16),
+    inset 0 -18px 24px -12px rgba(0, 0, 0, 0.75);
+}
+
+.globe-cluster-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.globe-cluster-card__kicker {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 6px;
+  line-height: 1;
+  letter-spacing: 0.18em;
+  color: #e8b478;
+  white-space: nowrap;
+}
+
+.globe-cluster-card__title {
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: rgba(255, 255, 255, 0.96);
+}
+
+.globe-cluster-card__sub {
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 6.5px;
+  letter-spacing: 0.05em;
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.globe-cluster-card__badge {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  display: grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(6, 16, 14, 0.9);
+  background: #e07a5f;
+  color: #fff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 8px;
+  font-weight: 600;
+  box-shadow: 0 6px 14px -4px rgba(224, 122, 95, 0.6);
+}
+
+/* district album marker — high zoom */
+.globe-album-marker {
+  width: 54px;
+  height: 58px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #fff;
+  text-align: left;
+  cursor: pointer;
+}
+
+.globe-album-marker:hover {
+  z-index: 7;
+}
+
+.globe-album-marker__cover {
+  position: relative;
+  display: block;
+  width: 54px;
+  height: 54px;
+  padding: 4px;
+  border-radius: 4px;
+  background: #f7f2e7;
+  box-shadow:
+    0 12px 28px -10px rgba(0, 0, 0, 0.8),
+    0 0 0 1px rgba(0, 0, 0, 0.28),
+    0 0 24px rgba(255, 255, 255, 0.08);
+  transform: rotate(-2deg);
+  transition: transform 0.3s ease;
+}
+
+.globe-album-marker:hover .globe-album-marker__cover {
+  transform: rotate(0deg) scale(1.06);
+}
+
+.globe-album-marker:hover .globe-album-marker__label {
+  border-color: rgba(224, 122, 95, 0.45);
+  background: rgba(9, 22, 18, 0.84);
+}
+
+.globe-album-marker__cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 2px;
+  background: #16221e;
+  filter: saturate(1.02) contrast(1.02);
+}
+
+.globe-album-marker__count {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  display: grid;
+  place-items: center;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 4px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(6, 16, 14, 0.9);
+  background: #e07a5f;
+  color: #fff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  box-shadow: 0 6px 14px -4px rgba(0, 0, 0, 0.7);
+}
+
+.globe-album-marker__label {
+  position: absolute;
+  left: 58px;
+  top: 7px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  padding: 5px 10px 5px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-left: 0;
+  border-radius: 0 9px 9px 0;
+  background: rgba(6, 16, 14, 0.72);
+  backdrop-filter: blur(12px) saturate(1.15);
+  box-shadow: 0 14px 34px -14px rgba(0, 0, 0, 0.85);
+  white-space: nowrap;
+}
+
+.globe-album-marker__place {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+}
+
+.globe-album-marker__city {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: rgba(255, 255, 255, 0.96);
+}
+
+.globe-album-marker__district {
+  font-size: 11px;
+  letter-spacing: -0.01em;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.globe-album-marker__sub {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 6.5px;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.36);
+}
+
+.globe-album-marker--flip .globe-album-marker__label {
+  left: auto;
+  right: 58px;
+  border-left: 1px solid rgba(255, 255, 255, 0.15);
+  border-right: 0;
+  border-radius: 9px 0 0 9px;
+  text-align: right;
+  align-items: flex-end;
+}
+
+.globe-album-marker--flip .globe-album-marker__place {
+  flex-direction: row-reverse;
+}
+
+.globe-album-marker__stem {
+  position: absolute;
+  left: 50%;
+  bottom: -6px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(224, 122, 95, 0.95);
+  box-shadow: 0 0 10px rgba(224, 122, 95, 0.75);
+  transform: translateX(-50%);
+}
+
+.globe-shell .maplibregl-ctrl-top-right {
+  top: 88px;
+  right: 8px;
+}
+
+.globe-shell .maplibregl-ctrl-group {
+  background: rgba(6, 16, 14, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 12px 30px -12px rgba(0, 0, 0, 0.8);
+}
+
+.globe-shell .maplibregl-ctrl-group button {
+  width: 28px;
+  height: 28px;
+}
+
+.globe-shell .maplibregl-ctrl-group button + button {
+  border-top-color: rgba(255, 255, 255, 0.08);
+}
+
+.globe-shell .maplibregl-ctrl-group button span {
+  filter: invert(1) opacity(0.55);
+}
+
+.globe-shell .maplibregl-ctrl-attrib {
+  background: rgba(4, 10, 8, 0.6) !important;
+  color: rgba(255, 255, 255, 0.42);
+  font-size: 8px;
+  border-radius: 4px;
+}
+
+.globe-shell .maplibregl-ctrl-attrib a {
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.globe-drawer {
+  background-image:
+    radial-gradient(120% 80% at 100% 0%, rgba(224, 122, 95, 0.08), transparent 55%),
+    linear-gradient(180deg, rgba(8, 18, 15, 0.96), rgba(4, 10, 8, 0.94));
+}
+
+@media (max-width: 640px) {
+  .globe-cluster-card {
+    max-width: 240px;
+  }
+
+  .globe-cluster-card__title,
+  .globe-cluster-card__sub {
+    max-width: 160px;
+  }
+
+  .globe-album-marker__label {
+    max-width: 168px;
+  }
+
+  .globe-album-marker__place {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}

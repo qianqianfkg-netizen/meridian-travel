@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000">
+<defs>
+<linearGradient id="sav" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b2630"/><stop offset=".42" stop-color="#7a5f4d"/><stop offset=".68" stop-color="#c98f5b"/><stop offset="1" stop-color="#eac58f"/></linearGradient>
+<filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".8" numOctaves="3"/><feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncA type="linear" slope=".08"/></feComponentTransfer><feBlend in="SourceGraphic" mode="multiply"/></filter>
+</defs>
+<rect width="1600" height="1000" fill="url(#sav)"/>
+<circle cx="1120" cy="620" r="108" fill="#ecc48a" opacity=".8"/>
+<g fill="#3a332b" opacity=".55"><ellipse cx="340" cy="360" rx="220" ry="16"/><ellipse cx="980" cy="300" rx="180" ry="12"/></g>
+<path d="M0 720 Q260 640 520 710 T1040 700 T1600 690 L1600 1000 L0 1000Z" fill="#635039" opacity=".55"/>
+<path d="M0 830 Q260 760 540 820 T1080 810 T1600 790 L1600 1000 L0 1000Z" fill="#2e2a20"/>
+<g fill="#13110d">
+<path d="M1080 830 L1080 470 M1080 520 Q1010 470 960 520 M1080 560 Q1170 500 1210 550 M1080 610 Q1000 570 950 620" stroke="#13110d" stroke-width="12" fill="none"/>
+<path d="M930 470 Q1080 400 1240 470 Q1160 440 1080 440 Q1000 440 930 470Z" fill="#13110d"/>
+</g>
+<g fill="#15130f" opacity=".85">
+<path d="M300 880 Q340 850 380 880 Q400 860 420 880 L420 930 L300 930Z"/>
+<path d="M470 870 Q510 840 550 870 Q580 850 600 875 L600 930 L470 930Z"/>
+<path d="M660 885 Q700 855 740 885 Q770 865 790 885 L790 930 L660 930Z"/>
+</g>
+<g font-family="Iowan Old Style, Palatino, serif" fill="#f4eadb">
+<text x="92" y="160" font-size="28" letter-spacing="12" opacity=".75">TANZANIA</text>
+<text x="92" y="230" font-size="62" letter-spacing="4">草原的迁徙</text>
+<text x="92" y="278" font-size="18" letter-spacing="5" opacity=".55">2.3333° S · 34.8333° E</text>
+</g>
+<rect x="70" y="120" width="2" height="180" fill="#f4eadb" opacity=".45"/>
+<rect width="1600" height="1000" filter="url(#grain)" opacity=".55"/>
+</svg>
