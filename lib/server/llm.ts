@@ -22,6 +22,20 @@ export class LlmParseError extends Error {
   code = "AI_INVALID_JSON";
   constructor(message: string) {
     super(message);
+    this.name = "LlmParseError";
+  }
+}
+
+/**
+ * The provider stopped because it hit the output-token ceiling
+ * (`finish_reason === "length"`). The JSON is likely truncated mid-object.
+ */
+export class LlmTruncatedError extends LlmParseError {
+  code = "AI_TRUNCATED";
+  finishReason = "length";
+  constructor(message: string) {
+    super(message);
+    this.name = "LlmTruncatedError";
   }
 }
 
@@ -42,12 +56,19 @@ type ChatArgs<T> = {
   timeoutMs?: number;
   repairAttempts?: number;
   jsonMode?: boolean;
+  /**
+   * Last-resort coercion: receives the (possibly salvaged) JSON value when
+   * strict schema validation fails, and may fill secondary fields with safe
+   * defaults instead of burning the already-spent tokens.
+   */
+  lenient?: (value: unknown) => T | null;
 };
 
 type ChatChoice = {
   message?: {
     content?: string | Array<{ type?: string; text?: string }>;
   };
+  finish_reason?: string;
 };
 
 type ChatResponse = {
@@ -76,21 +97,183 @@ function contentToText(content: unknown): string {
   return "";
 }
 
-function parseJsonLoose(raw: string): unknown {
-  const trimmed = raw.trim();
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
-  const body = fenced?.[1] ?? trimmed;
-  const start = body.indexOf("{");
-  const end = body.lastIndexOf("}");
-  if (start === -1 || end === -1 || end <= start) {
-    throw new LlmParseError("模型未返回 JSON 对象");
-  }
-  try {
-    return JSON.parse(body.slice(start, end + 1)) as unknown;
-  } catch {
-    throw new LlmParseError("模型返回的 JSON 无法解析");
-  }
+/* ------------------------------------------------------------------ */
+/* Tolerant JSON extraction                                            */
+/* ------------------------------------------------------------------ */
+
+const CODE_FENCE_RE = /```[a-zA-Z0-9_.-]*[ \t]*\r?\n?([\s\S]*?)```/g; // ```json ... ```
+
+function stripCodeFences(input: string): string {
+  if (!input.includes("```")) return input;
+  return input.replace(CODE_FENCE_RE, (_match, body: string) => `\n${body}\n`);
 }
+
+/** Remove BOM / zero-width / illegal control characters, keeping \t \n \r. */
+function stripIllegalChars(input: string): string {
+  return input
+    .replace(/^\uFEFF/, "")
+    .replace(
+      // eslint-disable-next-line no-control-regex
+      /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\uFEFF]/g,
+      "",
+    );
+}
+
+function replaceSmartQuotes(input: string): string {
+  return input
+    .replace(/[\u201C\u201D\u2033]/g, '"')
+    .replace(/[\u2018\u2019\u2032]/g, "'");
+}
+
+/** Extract the outermost JSON object/array substring (first opener → last closer). */
+function findJsonSlice(text: string): string | null {
+  const firstObject = text.indexOf("{");
+  const firstArray = text.indexOf("[");
+  let start = -1;
+  let closer = "";
+  if (firstObject !== -1 && (firstArray === -1 || firstObject < firstArray)) {
+    start = firstObject;
+    closer = "}";
+  } else if (firstArray !== -1) {
+    start = firstArray;
+    closer = "]";
+  }
+  if (start === -1) return null;
+  const end = text.lastIndexOf(closer);
+  if (end <= start) return null;
+  return text.slice(start, end + 1);
+}
+
+/** Drop trailing commas before `}` / `]` (a very common LLM JSON mistake). */
+function removeTrailingCommas(input: string): string {
+  return input.replace(/,\s*([}\]])/g, "$1");
+}
+
+/**
+ * Walk the (possibly truncated) JSON prefix and close open strings/brackets so
+ * a partially streamed object can still be parsed and salvaged.
+ */
+function closeOpenJson(prefix: string): string {
+  const stack: string[] = [];
+  let inString = false;
+  let escaped = false;
+  for (let index = 0; index < prefix.length; index += 1) {
+    const ch = prefix[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "{" || ch === "[") stack.push(ch);
+    else if (ch === "}" || ch === "]") {
+      const open = stack.pop();
+      if (!open) return prefix;
+      if (open === "{" && ch !== "}") return prefix;
+      if (open === "[" && ch !== "]") return prefix;
+    }
+  }
+  let out = prefix;
+  if (inString) out += '"';
+  out = out.replace(/,\s*$/, "");
+  for (let index = stack.length - 1; index >= 0; index -= 1) {
+    out += stack[index] === "{" ? "}" : "]";
+  }
+  return out;
+}
+
+/**
+ * Best-effort salvage of a truncated JSON object: progressively cut the text
+ * back to the previous `,` / `}` boundary, close the remaining brackets, and
+ * try to parse. Returns `null` when nothing usable can be recovered.
+ */
+export function salvageJsonObject(raw: string): unknown | null {
+  if (!raw || !raw.trim()) return null;
+  const cleaned = replaceSmartQuotes(
+    stripIllegalChars(stripCodeFences(raw)),
+  ).trim();
+  let slice = findJsonSlice(cleaned);
+  if (!slice) {
+    // Hard truncation: the provider stopped before emitting any closing brace.
+    // Fall back to "from the first opener to the end of the text" and let
+    // closeOpenJson() repair the dangling string/brackets.
+    const objectStart = cleaned.indexOf("{");
+    const arrayStart = cleaned.indexOf("[");
+    const first =
+      objectStart === -1
+        ? arrayStart
+        : arrayStart === -1
+          ? objectStart
+          : Math.min(objectStart, arrayStart);
+    if (first === -1) return null;
+    slice = cleaned.slice(first);
+  }
+
+  const candidates: string[] = [removeTrailingCommas(slice)];
+  let cursor = slice.length;
+  for (let index = 0; index < 120; index += 1) {
+    const comma = slice.lastIndexOf(",", cursor - 1);
+    const brace = slice.lastIndexOf("}", cursor - 1);
+    const cut = Math.max(comma, brace);
+    if (cut <= 0) break;
+    candidates.push(removeTrailingCommas(slice.slice(0, cut + 1)));
+    cursor = cut;
+  }
+
+  for (const candidate of candidates) {
+    const closed = closeOpenJson(candidate);
+    try {
+      return JSON.parse(closed) as unknown;
+    } catch {
+      /* try a shorter prefix */
+    }
+  }
+  return null;
+}
+
+/**
+ * The single tolerant JSON entry point for model output.
+ *
+ * Handles markdown code fences, leading/trailing prose, smart quotes, illegal
+ * control characters, trailing commas and (as a last resort) truncated JSON.
+ * Never calls `JSON.parse` on the raw model content directly.
+ */
+export function extractAndParseJson(raw: string): unknown {
+  if (!raw || !raw.trim()) throw new LlmParseError("模型返回为空");
+
+  const cleaned = replaceSmartQuotes(
+    stripIllegalChars(stripCodeFences(raw)),
+  ).trim();
+  const slice = findJsonSlice(cleaned);
+  if (!slice) {
+    throw new LlmParseError(`模型未返回 JSON 对象（前 120 字：${cleaned.slice(0, 120)}）`);
+  }
+
+  const variants = [
+    slice,
+    removeTrailingCommas(slice),
+    removeTrailingCommas(replaceSmartQuotes(slice)),
+  ];
+  for (const variant of variants) {
+    try {
+      return JSON.parse(variant) as unknown;
+    } catch {
+      /* try next repair */
+    }
+  }
+
+  const salvaged = salvageJsonObject(cleaned);
+  if (salvaged !== null) return salvaged;
+
+  throw new LlmParseError(
+    `模型返回的 JSON 无法解析（${slice.length} chars，前 160 字：${slice.slice(0, 160)}）`,
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Chat call                                                            */
+/* ------------------------------------------------------------------ */
 
 async function callOnce<T>(
   args: ChatArgs<T>,
@@ -107,7 +290,7 @@ async function callOnce<T>(
       { role: "user", content: args.user },
     ],
     temperature: args.temperature ?? 0.35,
-    max_tokens: args.maxTokens ?? 4000,
+    max_tokens: args.maxTokens ?? 8192,
     ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
   };
 
@@ -142,31 +325,57 @@ async function callOnce<T>(
 
   const payload = (await response.json()) as ChatResponse;
   const choice = payload.choices?.[0];
+  const finishReason = choice?.finish_reason;
   const raw = contentToText(choice?.message?.content);
   if (!raw.trim()) throw new LlmParseError("模型返回为空");
+
   let json: unknown;
   try {
-    json = parseJsonLoose(raw);
+    json = extractAndParseJson(raw);
   } catch (error) {
+    // Truncated output: try to salvage whatever object was emitted so far.
+    if (args.lenient) {
+      const salvaged = salvageJsonObject(raw);
+      if (salvaged !== null) {
+        const coerced = args.lenient(salvaged);
+        if (coerced !== null) return { parsed: coerced, raw };
+      }
+    }
+    if (finishReason === "length") {
+      throw new LlmTruncatedError(
+        `模型输出被截断（finish_reason=length，${raw.length} 字符）：JSON 不完整`,
+      );
+    }
     throw error instanceof LlmParseError
       ? error
       : new LlmParseError("无法解析模型输出");
   }
+
   const validated = args.schema.safeParse(json);
   if (!validated.success) {
-    throw new LlmParseError(
-      validated.error.issues
-        .slice(0, 4)
-        .map((issue) => `${issue.path.join(".") || "root"}: ${issue.message}`)
-        .join("; "),
-    );
+    const coerced = args.lenient?.(json);
+    if (coerced !== null && coerced !== undefined) {
+      return { parsed: coerced, raw };
+    }
+    const reason = validated.error.issues
+      .slice(0, 4)
+      .map((issue) => `${issue.path.join(".") || "root"}: ${issue.message}`)
+      .join("; ");
+    if (finishReason === "length") {
+      throw new LlmTruncatedError(
+        `模型输出被截断（finish_reason=length）：${reason}`,
+      );
+    }
+    throw new LlmParseError(reason);
   }
+
   return { parsed: validated.data, raw };
 }
 
 export async function chatJson<T>(args: ChatArgs<T>): Promise<T> {
   const repairAttempts = args.repairAttempts ?? 1;
   let lastError: unknown;
+  let triedWithoutJsonMode = false;
   for (let attempt = 0; attempt <= repairAttempts; attempt += 1) {
     try {
       const result = await callOnce(args, args.jsonMode ?? true);
@@ -174,10 +383,16 @@ export async function chatJson<T>(args: ChatArgs<T>): Promise<T> {
     } catch (error) {
       lastError = error;
       if (error instanceof LlmNotConfiguredError) throw error;
+
+      // Some OpenAI-compatible providers (including some DeepSeek models)
+      // reject `response_format`. Retry once without JSON mode before failing.
       if (error instanceof LlmRequestError) {
-        // Some OpenAI-compatible providers reject response_format. Retry once
-        // without JSON mode before surfacing the failure.
-        if (args.jsonMode !== false && (error.status === 400 || error.status === 422)) {
+        if (
+          !triedWithoutJsonMode &&
+          args.jsonMode !== false &&
+          (error.status === 400 || error.status === 422)
+        ) {
+          triedWithoutJsonMode = true;
           try {
             const result = await callOnce(args, false);
             return result.parsed;
@@ -185,10 +400,12 @@ export async function chatJson<T>(args: ChatArgs<T>): Promise<T> {
             lastError = retryError;
             if (retryError instanceof LlmRequestError) throw retryError;
           }
-        } else {
-          throw error;
+        } else if (lastError instanceof LlmRequestError) {
+          // Auth / network / rate-limit failures are not fixable by prompting.
+          throw lastError;
         }
       }
+
       if (attempt < repairAttempts) {
         const message =
           error instanceof LlmParseError
@@ -196,13 +413,13 @@ export async function chatJson<T>(args: ChatArgs<T>): Promise<T> {
             : error instanceof Error
               ? error.message
               : "unknown error";
+        const hint =
+          error instanceof LlmTruncatedError
+            ? "上一次输出因为 token 上限被截断。这次请精简字段文字、减少条目数量，务必输出结构完整且闭合的 JSON。"
+            : "上一次回答未通过 JSON 校验。这次必须只输出一个合法 JSON 对象，不要 markdown，不要解释。";
         args = {
           ...args,
-          user:
-            typeof args.user === "string"
-              ? args.user
-              : args.user,
-          system: `${args.system}\n\n上一次回答未通过 JSON 校验（${message}）。这次必须只输出一个合法 JSON 对象，不要 markdown，不要解释。`,
+          system: `${args.system}\n\n${hint}（错误：${message}）`,
         };
       }
     }
@@ -300,6 +517,9 @@ export function researchToContext(hits: AiResearchHit[]) {
 
 export function aiErrorMessage(error: unknown): { message: string; code?: string } {
   if (error instanceof LlmNotConfiguredError) {
+    return { message: error.message, code: error.code };
+  }
+  if (error instanceof LlmTruncatedError) {
     return { message: error.message, code: error.code };
   }
   if (error instanceof LlmRequestError) {

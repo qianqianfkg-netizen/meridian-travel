@@ -136,9 +136,9 @@ export async function generateBriefing(
       researchToContext(research),
     ),
     schema: AiCountryProfileSchema,
-    maxTokens: 5200,
+    maxTokens: 8192,
     temperature: 0.45,
-    timeoutMs: 75_000,
+    timeoutMs: 55_000,
     repairAttempts: 1,
   });
 
@@ -227,9 +227,9 @@ export async function generateAtoms(
         ? attractionUserPrompt(request, researchToContext(research))
         : restaurantUserPrompt(request, researchToContext(research)),
     schema: AiAtomsEnvelopeSchema,
-    maxTokens: 4200,
+    maxTokens: 6144,
     temperature: 0.4,
-    timeoutMs: 60_000,
+    timeoutMs: 50_000,
     repairAttempts: 1,
   });
 
@@ -278,9 +278,9 @@ export async function completeSingle(
     system: COMPLETE_SINGLE_SYSTEM,
     user: completeSingleUserPrompt(request, researchToContext(research)),
     schema: AiCompleteEnvelopeSchema,
-    maxTokens: 2000,
+    maxTokens: 4096,
     temperature: 0.25,
-    timeoutMs: 45_000,
+    timeoutMs: 40_000,
     repairAttempts: 1,
   });
 

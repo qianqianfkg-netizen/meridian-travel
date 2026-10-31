@@ -232,22 +232,80 @@ export function BriefingClient({ initialCode }: { initialCode?: string }) {
     const started = Date.now();
 
     try {
-      const response = await fetch("/api/briefing", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ countryName: query, forceRefresh }),
-      });
-      const raw = (await response.json().catch(() => null)) as unknown;
+      const controller = new AbortController();
+      const clientTimeout = window.setTimeout(() => controller.abort(), 70_000);
+      let response: Response;
+      try {
+        response = await fetch("/api/briefing", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ countryName: query, forceRefresh }),
+          signal: controller.signal,
+        });
+      } catch (networkError) {
+        if (
+          networkError instanceof DOMException &&
+          networkError.name === "AbortError"
+        ) {
+          throw new Error(
+            "[Timeout] 等待超过 70s：Vercel 函数上限为 60s，请稍后重试。",
+          );
+        }
+        throw new Error(
+          `[Network] 无法连接生成接口：${
+            networkError instanceof Error ? networkError.message : "网络异常"
+          }`,
+        );
+      } finally {
+        window.clearTimeout(clientTimeout);
+      }
+
+      const text = await response.text().catch(() => "");
+      let raw: unknown = null;
+      try {
+        raw = text ? JSON.parse(text) : null;
+      } catch {
+        raw = null;
+      }
       if (!response.ok) {
-        const message =
-          raw && typeof raw === "object" && "error" in raw
-            ? String((raw as { error?: unknown }).error ?? "生成失败")
-            : "生成失败";
-        throw new Error(message);
+        const record =
+          raw && typeof raw === "object"
+            ? (raw as Record<string, unknown>)
+            : null;
+        const code = record?.code ? String(record.code) : "";
+        const stage = record?.stage ? String(record.stage) : "";
+        const detail =
+          (record?.error ? String(record.error) : "") ||
+          text.slice(0, 160) ||
+          response.statusText ||
+          "生成失败";
+        const prefix = [
+          `[HTTP ${response.status}]`,
+          code ? `[${code}]` : "",
+          stage ? `· ${stage}` : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+        throw new Error(`${prefix} ${detail}`);
+      }
+      if (raw === null) {
+        throw new Error(
+          `[JSON Parse] 服务端返回了非 JSON 响应（HTTP ${response.status}），请查看 Vercel 函数日志。`,
+        );
       }
       // Let the progress copy breathe for a beat on cache/archive hits.
       await wait(Math.max(0, 420 - (Date.now() - started)));
-      const parsed = CountryBriefingResponseSchema.parse(raw);
+      const parsed = (() => {
+        try {
+          return CountryBriefingResponseSchema.parse(raw);
+        } catch (parseError) {
+          throw new Error(
+            `[JSON Parse] 服务端响应结构校验失败：${
+              parseError instanceof Error ? parseError.message : "字段不匹配"
+            }`,
+          );
+        }
+      })();
       addBriefing(parsed.briefing);
       setMeta({
         countryCode: parsed.briefing.countryCode,

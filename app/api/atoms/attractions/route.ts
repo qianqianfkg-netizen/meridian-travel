@@ -95,7 +95,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     if (error instanceof AtomRequestError) {
       return NextResponse.json(
-        { error: error.message, code: error.code },
+        { error: error.message, code: error.code, stage: "Request" },
         { status: error.status },
       );
     }

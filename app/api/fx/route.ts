@@ -5,6 +5,7 @@ import { fxFallback } from "@/lib/countries";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const ErApiSchema = z.object({
   result: z.string(),

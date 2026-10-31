@@ -60,7 +60,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     if (error instanceof ArchiveMissError) {
       return NextResponse.json(
-        { error: error.message, code: error.code },
+        { error: error.message, code: error.code, stage: "Archive" },
         { status: 404 },
       );
     }

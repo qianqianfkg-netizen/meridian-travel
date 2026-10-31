@@ -1,12 +1,5 @@
-import { z } from "zod";
 import {
   CountryBriefingSchema,
-  GeographyProfileSchema,
-  HeroStatSchema,
-  IanaTimeZoneSchema,
-  IconicHighlightSchema,
-  PracticalInfoSchema,
-  SignatureFoodSchema,
   type CountryBriefing,
 } from "@/types/schema";
 import type { AiResearchHit, CountryBriefingResponse } from "@/types/ai";
@@ -21,6 +14,11 @@ import {
   countryBriefingUserPrompt,
 } from "@/lib/server/ai-prompts";
 import { findArchiveBriefing } from "@/lib/briefings";
+import { AiCountryBriefingSchema } from "@/lib/server/briefing-schema";
+import {
+  lenientBriefingDraft,
+  sanitiseFinalBriefing,
+} from "@/lib/server/briefing-lenient";
 import {
   briefingSupabaseConfigured,
   readBriefingCache,
@@ -31,42 +29,6 @@ import {
   isUsableImageUrl,
   resolveCountryImage,
 } from "@/lib/server/country-image";
-
-/**
- * Wire contract for the model output. The model never supplies `id` or
- * `updatedAt`; the server owns those so cache keys stay deterministic.
- */
-const AiCountryBriefingSchema = CountryBriefingSchema.omit({
-  id: true,
-  updatedAt: true,
-}).extend({
-  countryCode: z
-    .string()
-    .trim()
-    .length(2)
-    .transform((value) => value.toUpperCase()),
-  nameEn: z.string().trim().min(1),
-  timezone: IanaTimeZoneSchema,
-  currencyCode: z
-    .string()
-    .trim()
-    .length(3)
-    .transform((value) => value.toUpperCase()),
-  exchangeRateToCNY: z.coerce.number().finite().positive().max(100_000),
-  religion: z.string().trim().min(1),
-  geography: GeographyProfileSchema,
-  heroStats: z.array(HeroStatSchema).length(4),
-  iconicHighlights: z.array(IconicHighlightSchema).min(4).max(6),
-  practicalInfo: PracticalInfoSchema,
-  customsAndTaboos: z.array(z.string().trim().min(1)).min(3).max(8),
-  signatureFoods: z.array(SignatureFoodSchema).min(3).max(8),
-  deepDive: z.object({
-    geographyAndEndowment: z.string().trim().min(180),
-    currentStatus: z.string().trim().min(120),
-    historicalEvolution: z.string().trim().min(120),
-    futureOutlook: z.string().trim().min(80),
-  }),
-});
 
 export class ArchiveMissError extends Error {
   code = "ARCHIVE_MISS";
@@ -140,8 +102,16 @@ export async function generateCountryBriefing(
     // Research and live FX are independent; running them together keeps the
     // critical path short even when Tavily is configured.
     const [research, fxTable] = await Promise.all([
-      searchWeb(`${query} 最新 政治 经济 汇率 签证 社会 2026`, 5),
-      getCnyRates(),
+      searchWeb(`${query} 最新 政治 经济 汇率 签证 社会 2026`, 5).catch(
+        (error) => {
+          console.warn("[briefing] research failed, continuing offline", error);
+          return [];
+        },
+      ),
+      getCnyRates().catch((error) => {
+        console.warn("[briefing] fx lookup failed, using model estimate", error);
+        return null;
+      }),
     ]);
 
     const draft = await chatJson({
@@ -152,52 +122,97 @@ export async function generateCountryBriefing(
         new Date().toISOString().slice(0, 10),
       ),
       schema: AiCountryBriefingSchema,
-      maxTokens: 7200,
+      maxTokens: 8192,
       temperature: 0.5,
-      timeoutMs: 90_000,
+      timeoutMs: 55_000,
       repairAttempts: 1,
+      // A single missing secondary field / short chapter must never discard
+      // an otherwise usable (paid-for) generation.
+      lenient: (value) => lenientBriefingDraft(value, query),
     });
 
     // Real hero photo + today's FX. Neither is allowed to fail the generation:
     // the LLM estimate and local contour art are the fallbacks. The geography
     // chapter deliberately uses a typographic dossier card, not a remote map.
+    // Enrichment (photos / FX) is strictly best-effort: a failed lookup must
+    // never turn a successful, already-paid-for generation into a 500.
     const [image, calibration] = await Promise.all([
-      resolveCountryImage(draft.nameEn, draft.countryName),
+      resolveCountryImage(draft.nameEn, draft.countryName).catch((error) => {
+        console.warn("[briefing] hero image lookup failed", error);
+        return null;
+      }),
       Promise.resolve(calibrateRate(fxTable, draft.currencyCode)),
     ]);
     const resolvedHero =
       image && isUsableImageUrl(image.url) ? image.url : "";
     const calibratedRate = calibration?.rateToCny ?? draft.exchangeRateToCNY;
-    const highlights = await Promise.all(
-      draft.iconicHighlights.map(async (highlight) => {
-        const found = await resolveCountryImage(
-          highlight.nameEn ?? highlight.name,
-          `${draft.nameEn} ${highlight.city ?? ""}`,
-        );
-        return {
-          ...highlight,
-          // Never accept a model-authored image URL; only resolved Commons
-          // assets are allowed into the dossier.
-          imageUrl:
-            found && isUsableImageUrl(found.url) ? found.url : undefined,
-          coordinates: highlight.coordinates,
-        };
-      }),
-    );
+    let highlights = draft.iconicHighlights;
+    try {
+      highlights = await Promise.all(
+        draft.iconicHighlights.map(async (highlight) => {
+          const found = await resolveCountryImage(
+            highlight.nameEn ?? highlight.name,
+            `${draft.nameEn} ${highlight.city ?? ""}`,
+          ).catch(() => null);
+          return {
+            ...highlight,
+            // Never accept a model-authored image URL; only resolved Commons
+            // assets are allowed into the dossier.
+            imageUrl:
+              found && isUsableImageUrl(found.url) ? found.url : undefined,
+            coordinates: highlight.coordinates,
+          };
+        }),
+      );
+    } catch (error) {
+      console.warn("[briefing] highlight image lookup failed", error);
+    }
     // If the hero search was rate-limited but a highlight photo resolved,
     // use that real country image instead of dropping to generic art.
     const imageUrl =
       resolvedHero || highlights.find((highlight) => highlight.imageUrl)?.imageUrl || "";
     const now = new Date().toISOString();
-    const briefing = CountryBriefingSchema.parse({
-      ...draft,
-      id: `ai-${draft.countryCode.toLowerCase()}-${Date.now().toString(36)}`,
-      updatedAt: now,
-      image: imageUrl,
-      imageCredit: imageUrl ? "Wikimedia Commons" : undefined,
-      iconicHighlights: highlights,
-      exchangeRateToCNY: calibratedRate,
-    });
+    const briefingId = `ai-${draft.countryCode.toLowerCase()}-${Date.now().toString(36)}`;
+    let briefing: CountryBriefing;
+    try {
+      briefing = CountryBriefingSchema.parse(
+        sanitiseFinalBriefing({
+          ...draft,
+          id: briefingId,
+          updatedAt: now,
+          image: imageUrl,
+          imageCredit: imageUrl ? "Wikimedia Commons" : undefined,
+          iconicHighlights: highlights,
+          exchangeRateToCNY: calibratedRate,
+        }),
+      );
+    } catch (parseError) {
+      // Last line of defence: re-run the lenient coercion on the merged draft
+      // instead of throwing away a generation that already consumed tokens.
+      console.warn("[briefing] final schema parse failed, coercing", parseError);
+      const coerced = lenientBriefingDraft(
+        { ...draft, iconicHighlights: highlights },
+        query,
+      );
+      if (!coerced) throw parseError;
+      briefing = CountryBriefingSchema.parse({
+        ...coerced,
+        id: briefingId,
+        updatedAt: now,
+        image: imageUrl,
+        imageCredit: imageUrl ? "Wikimedia Commons" : undefined,
+        exchangeRateToCNY: calibratedRate,
+      });
+    }
+    const degraded = [
+      briefing.deepDive.geographyAndEndowment,
+      briefing.deepDive.currentStatus,
+      briefing.deepDive.historicalEvolution,
+      briefing.deepDive.futureOutlook,
+    ].some(
+      (chapter) =>
+        typeof chapter === "string" && chapter.includes("安全占位"),
+    );
 
     try {
       await writeBriefingCache(briefing);
@@ -212,6 +227,9 @@ export async function generateCountryBriefing(
         ? `已联网检索 ${research.length} 条资料，并由 ${config.model} 写成深度长文。`
         : "已尝试联网检索但未返回结果，内容来自模型知识库；事实请以原始资料为准。"
       : "未配置 TAVILY_API_KEY，内容来自模型知识库；政策请以官方渠道为准。";
+    const degradeNotice = degraded
+      ? "（模型输出不完整，部分章节由安全兜底补齐，可点刷新重新生成。）"
+      : "";
     const enrichment = [
       imageUrl
         ? `配图 · ${image?.credit ?? "Wikimedia Commons"}`
@@ -226,7 +244,7 @@ export async function generateCountryBriefing(
       cached: false,
       briefing,
       research: sanitiseResearch(research),
-      notice: `${baseNotice} ${enrichment}。`,
+      notice: `${baseNotice} ${enrichment}${degradeNotice}。`,
       elapsedMs: Date.now() - started,
     };
   } catch (error) {

@@ -2,7 +2,7 @@
 /* Module 3 — Atomization prompts                                      */
 /* ------------------------------------------------------------------ */
 
-const JSON_RULES = `只输出一个合法 JSON 对象，不要 Markdown 代码块，不要解释，不要前后缀。所有文字用中文（nameEn 除外）。`;
+const JSON_RULES = `只输出一个合法 json（JSON）对象，不要 Markdown 代码块，不要解释，不要前后缀。所有文字用中文（nameEn 除外）。`;
 
 export const ATTRACTION_ATOM_SYSTEM = `你是 Meridian 造物工作台的「景点原子化引擎」。
 你的任务不是写泛泛的推荐语，而是把真实目的地拆成可以直接排进日程的原子卡。

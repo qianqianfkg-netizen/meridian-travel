@@ -1221,6 +1221,113 @@ async function safeWriteCache(
   }
 }
 
+/**
+ * Coordinate calibration calls an external geocoder. A network hiccup must not
+ * discard the atoms the model already produced (and the user already paid for).
+ */
+async function safeCalibrate<T extends DestinationAtom>(
+  atoms: T[],
+  options: { maxLookups?: number } = {},
+): Promise<{ atoms: T[]; geocoded: number }> {
+  try {
+    return await calibrateAtomCoords(atoms, options);
+  } catch (error) {
+    console.warn("[atoms] coordinate calibration failed, keeping model coords", error);
+    return { atoms, geocoded: 0 };
+  }
+}
+
+/* ---- Lenient envelope coercion (partial-schema fallback) ---- */
+
+function hasNamedItems(list: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter(
+      (item): item is Record<string, unknown> =>
+        Boolean(item) &&
+        typeof item === "object" &&
+        typeof (item as Record<string, unknown>).name === "string" &&
+        String((item as Record<string, unknown>).name).trim().length > 0,
+    )
+    .slice(0, 14);
+}
+
+function lenientAttractionEnvelope(
+  value: unknown,
+): z.infer<typeof AttractionEnvelopeSchema> | null {
+  const record =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  const list = Array.isArray(value)
+    ? value
+    : record
+      ? Array.isArray(record.attractions)
+        ? record.attractions
+        : Array.isArray(record.atoms)
+          ? record.atoms
+          : null
+      : null;
+  const attractions = hasNamedItems(list);
+  return attractions.length
+    ? ({ attractions } as z.infer<typeof AttractionEnvelopeSchema>)
+    : null;
+}
+
+function lenientRestaurantEnvelope(
+  value: unknown,
+): z.infer<typeof RestaurantEnvelopeSchema> | null {
+  const record =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  const list = Array.isArray(value)
+    ? value
+    : record
+      ? Array.isArray(record.restaurants)
+        ? record.restaurants
+        : Array.isArray(record.atoms)
+          ? record.atoms
+          : null
+      : null;
+  const restaurants = hasNamedItems(list);
+  return restaurants.length
+    ? ({ restaurants } as z.infer<typeof RestaurantEnvelopeSchema>)
+    : null;
+}
+
+function lenientPasteEnvelope(
+  value: unknown,
+): z.infer<typeof PasteEnvelopeSchema> | null {
+  const record =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  if (!record) return null;
+  const attractions = hasNamedItems(record.attractions);
+  const restaurants = hasNamedItems(record.restaurants);
+  if (!attractions.length && !restaurants.length) return null;
+  return { attractions, restaurants } as z.infer<typeof PasteEnvelopeSchema>;
+}
+
+function lenientCompleteDraft(
+  value: unknown,
+): z.infer<typeof CompleteAttractionEnvelopeSchema> | null {
+  const record =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  if (!record) return null;
+  const atom =
+    record.atom && typeof record.atom === "object" && !Array.isArray(record.atom)
+      ? (record.atom as Record<string, unknown>)
+      : record;
+  if (!Object.keys(atom).length) return null;
+  // `name` is intentionally allowed to be missing here: the caller already
+  // knows the user-supplied place name and backfills it before normalisation.
+  return { atom } as unknown as z.infer<typeof CompleteAttractionEnvelopeSchema>;
+}
+
 /* ------------------------------------------------------------------ */
 /* Attractions                                                         */
 /* ------------------------------------------------------------------ */
@@ -1274,10 +1381,11 @@ export async function generateAttractionAtoms(
           system: PASTE_ATOM_SYSTEM,
           user: pasteAtomUserPrompt(destination, rawText.slice(0, 20_000)),
           schema: PasteEnvelopeSchema,
-          maxTokens: 5200,
+          maxTokens: 6144,
           temperature: 0.25,
-          timeoutMs: 70_000,
+          timeoutMs: 55_000,
           repairAttempts: 1,
+          lenient: lenientPasteEnvelope,
         });
         const ctx: NormaliseContext = {
           destination,
@@ -1296,7 +1404,7 @@ export async function generateAttractionAtoms(
           attractions = rules.attractions;
           restaurants = rules.restaurants;
         }
-        const calibrated = await calibrateAtomCoords(
+        const calibrated = await safeCalibrate(
           [...attractions, ...restaurants],
           { maxLookups: 2 },
         );
@@ -1368,7 +1476,7 @@ export async function generateAttractionAtoms(
         422,
       );
     }
-    const calibrated = await calibrateAtomCoords(atoms, { maxLookups: 2 });
+    const calibrated = await safeCalibrate(atoms, { maxLookups: 2 });
     const fixed = calibrated.atoms;
     return {
       source: "paste",
@@ -1516,10 +1624,11 @@ export async function generateAttractionAtoms(
         scopeInstruction(destination, granularity),
       ),
       schema: AttractionEnvelopeSchema,
-      maxTokens: 7000,
+      maxTokens: 8192,
       temperature: 0.35,
-      timeoutMs: 85_000,
+      timeoutMs: 55_000,
       repairAttempts: 1,
+      lenient: lenientAttractionEnvelope,
     });
     const focusCity =
       cityScopeFor(destination)?.city ?? parseCityArea(destination).city;
@@ -1541,7 +1650,7 @@ export async function generateAttractionAtoms(
     if (!focused.length) {
       throw new AtomRequestError("模型没有返回可用的景点原子，请重试", 502);
     }
-    const calibrated = await calibrateAtomCoords(focused, { maxLookups: 3 });
+    const calibrated = await safeCalibrate(focused, { maxLookups: 3 });
     const attractions = calibrated.atoms;
     await safeWriteCache(cacheKey, "attraction", attractions, {
       destination,
@@ -1756,10 +1865,11 @@ export async function generateRestaurantAtoms(
         scopeInstruction(destination, granularity),
       ),
       schema: RestaurantEnvelopeSchema,
-      maxTokens: 6200,
+      maxTokens: 8192,
       temperature: 0.35,
-      timeoutMs: 80_000,
+      timeoutMs: 55_000,
       repairAttempts: 1,
+      lenient: lenientRestaurantEnvelope,
     });
     const focusCity =
       cityScopeFor(destination)?.city ?? parseCityArea(destination).city;
@@ -1779,7 +1889,7 @@ export async function generateRestaurantAtoms(
     if (!normalised.length) {
       throw new AtomRequestError("模型没有返回可用的餐厅原子，请重试", 502);
     }
-    const calibrated = await calibrateAtomCoords(normalised, { maxLookups: 3 });
+    const calibrated = await safeCalibrate(normalised, { maxLookups: 3 });
     const restaurants = calibrated.atoms;
     await safeWriteCache(cacheKey, "restaurant", restaurants, {
       destination,
@@ -1999,13 +2109,27 @@ export async function completeAtom(input: CompleteAtomRequest) {
       system,
       user: completeAtomUserPrompt(name, destination, input.itemType),
       schema,
-      maxTokens: 2600,
+      maxTokens: 4096,
       temperature: 0.25,
-      timeoutMs: 50_000,
+      timeoutMs: 45_000,
       repairAttempts: 1,
+      lenient: lenientCompleteDraft,
     });
     const envelope = draft as { atom?: unknown };
-    const payload = (envelope.atom ?? draft) as Record<string, unknown>;
+    const rawPayload = (envelope.atom ?? draft) as unknown;
+    const payloadRecord =
+      rawPayload && typeof rawPayload === "object" && !Array.isArray(rawPayload)
+        ? (rawPayload as Record<string, unknown>)
+        : {};
+    // The user already supplied the name; never let a missing name field fail
+    // the completion after the model has been paid for.
+    const payload: Record<string, unknown> = {
+      ...payloadRecord,
+      name:
+        typeof payloadRecord.name === "string" && payloadRecord.name.trim()
+          ? payloadRecord.name
+          : name,
+    };
     const ctx: NormaliseContext = {
       destination,
       country: archive?.country,
@@ -2023,7 +2147,7 @@ export async function completeAtom(input: CompleteAtomRequest) {
             AttractionDraftSchema.parse(payload),
             ctx,
           );
-    const calibrated = await calibrateAtomCoords([atom], { maxLookups: 1 });
+    const calibrated = await safeCalibrate([atom], { maxLookups: 1 });
     const finalAtom = calibrated.atoms[0] ?? atom;
     return {
       source: "ai" as const,

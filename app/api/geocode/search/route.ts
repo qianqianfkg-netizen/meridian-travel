@@ -5,6 +5,7 @@ import { fail, handleError, ok } from "@/lib/server/api";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 type HotelHit = {
   id: string;

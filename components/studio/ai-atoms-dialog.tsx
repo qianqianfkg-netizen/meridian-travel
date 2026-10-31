@@ -254,19 +254,39 @@ export function AiAtomsDialog({
         if (singleName.trim().length < 2) {
           throw new Error("请输入要补全的地点名");
         }
-        const response = await fetch("/api/atoms/complete-single", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            kind: singleKind,
-            name: singleName.trim(),
-            city: singleCity.trim() || undefined,
-            country: singleCountry.trim() || undefined,
-            context: singleContext.trim() || undefined,
-          }),
-        });
-        const raw = (await response.json()) as unknown;
-        if (!response.ok) throw new Error(readError(raw));
+        let response: Response;
+        try {
+          response = await fetch("/api/atoms/complete-single", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              kind: singleKind,
+              name: singleName.trim(),
+              city: singleCity.trim() || undefined,
+              country: singleCountry.trim() || undefined,
+              context: singleContext.trim() || undefined,
+            }),
+          });
+        } catch (networkError) {
+          throw new Error(
+            `[Network] 无法连接补全接口：${
+              networkError instanceof Error ? networkError.message : "网络异常"
+            }`,
+          );
+        }
+        const bodyText = await response.text().catch(() => "");
+        let raw: unknown = null;
+        try {
+          raw = bodyText ? JSON.parse(bodyText) : null;
+        } catch {
+          raw = null;
+        }
+        if (!response.ok) throw new Error(readError(raw, response.status));
+        if (raw === null) {
+          throw new Error(
+            `[JSON Parse] 服务端返回非 JSON（HTTP ${response.status}）`,
+          );
+        }
         const parsed = CompleteSingleResponseSchema.parse(raw);
         setResult([parsed.entity]);
         setMeta(parsed);
@@ -280,19 +300,39 @@ export function AiAtomsDialog({
         }
         const endpoint =
           tab === "attraction" ? "/api/atoms/attractions" : "/api/atoms/restaurants";
-        const response = await fetch(endpoint, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            destination: destination.trim(),
-            country: country.trim() || undefined,
-            theme: theme.trim() || undefined,
-            notes: notes.trim() || undefined,
-            count,
-          }),
-        });
-        const raw = (await response.json()) as unknown;
-        if (!response.ok) throw new Error(readError(raw));
+        let response: Response;
+        try {
+          response = await fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              destination: destination.trim(),
+              country: country.trim() || undefined,
+              theme: theme.trim() || undefined,
+              notes: notes.trim() || undefined,
+              count,
+            }),
+          });
+        } catch (networkError) {
+          throw new Error(
+            `[Network] 无法连接生成接口：${
+              networkError instanceof Error ? networkError.message : "网络异常"
+            }`,
+          );
+        }
+        const bodyText = await response.text().catch(() => "");
+        let raw: unknown = null;
+        try {
+          raw = bodyText ? JSON.parse(bodyText) : null;
+        } catch {
+          raw = null;
+        }
+        if (!response.ok) throw new Error(readError(raw, response.status));
+        if (raw === null) {
+          throw new Error(
+            `[JSON Parse] 服务端返回非 JSON（HTTP ${response.status}）`,
+          );
+        }
         const parsed = AtomsResponseSchema.parse(raw);
         setResult(parsed.entities);
         setMeta(parsed);
@@ -698,9 +738,21 @@ function Field({
   );
 }
 
-function readError(raw: unknown) {
-  if (raw && typeof raw === "object" && "error" in raw) {
-    return String((raw as { error?: unknown }).error ?? "生成失败");
-  }
-  return "生成失败";
+function readError(raw: unknown, status?: number) {
+  const record =
+    raw && typeof raw === "object" && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : null;
+  const code = record?.code ? String(record.code) : "";
+  const stage = record?.stage ? String(record.stage) : "";
+  const detail =
+    record?.error ? String(record.error) : (status ? `生成失败` : "生成失败");
+  const prefix = [
+    status ? `[HTTP ${status}]` : "",
+    code ? `[${code}]` : "",
+    stage ? `· ${stage}` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return prefix ? `${prefix} ${detail}` : detail;
 }

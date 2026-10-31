@@ -89,14 +89,60 @@ function normaliseName(value: string) {
   return value.trim().toLowerCase().replace(/\s+/g, "");
 }
 
+function errorText(reason: unknown): string {
+  if (reason instanceof Error && reason.message.trim()) return reason.message;
+  return "未知错误";
+}
+
+/** Describe a failed AI fetch with HTTP status + backend error code/stage. */
 async function postJson(url: string, body: unknown) {
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const raw = (await response.json().catch(() => null)) as unknown;
-  if (!response.ok) throw new Error(readError(raw));
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch (networkError) {
+    throw new Error(
+      `[Network] 无法连接抓取接口：${
+        networkError instanceof Error ? networkError.message : "网络异常"
+      }`,
+    );
+  }
+  const text = await response.text().catch(() => "");
+  let raw: unknown = null;
+  try {
+    raw = text ? JSON.parse(text) : null;
+  } catch {
+    raw = null;
+  }
+  if (!response.ok) {
+    const record =
+      raw && typeof raw === "object"
+        ? (raw as Record<string, unknown>)
+        : null;
+    const code = record?.code ? String(record.code) : "";
+    const stage = record?.stage ? String(record.stage) : "";
+    const detail =
+      (record?.error ? String(record.error) : "") ||
+      text.slice(0, 160) ||
+      response.statusText ||
+      "抓取失败";
+    const prefix = [
+      `[HTTP ${response.status}]`,
+      code ? `[${code}]` : "",
+      stage ? `· ${stage}` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    throw new Error(`${prefix} ${detail}`);
+  }
+  if (raw === null) {
+    throw new Error(
+      `[JSON Parse] 服务端返回了非 JSON 响应（HTTP ${response.status}），请查看 Vercel 函数日志。`,
+    );
+  }
   return raw;
 }
 
@@ -380,13 +426,18 @@ export function AtomLibraryPanel() {
       }
 
       if (!incoming.length) {
-        const reason =
-          attractionResult.status === "rejected"
-            ? attractionResult.reason
-            : restaurantResult.status === "rejected"
-              ? restaurantResult.reason
-              : new Error("没有抓取到原子素材");
-        throw reason instanceof Error ? reason : new Error("抓取失败");
+        const parts: string[] = [];
+        if (attractionResult.status === "rejected") {
+          parts.push(`景点接口：${errorText(attractionResult.reason)}`);
+        }
+        if (restaurantResult.status === "rejected") {
+          parts.push(`餐厅接口：${errorText(restaurantResult.reason)}`);
+        }
+        throw new Error(
+          parts.length
+            ? `抓取失败 —— ${parts.join("；")}`
+            : "没有抓取到原子素材（两个接口均无结果）",
+        );
       }
 
       const { added, updated, total } = addAtoms(incoming);
@@ -472,9 +523,7 @@ export function AtomLibraryPanel() {
               ? restaurantResult.reason
               : null;
         setError(
-          `部分接口失败，已保留成功结果：${
-            reason instanceof Error ? reason.message : "未知错误"
-          }`,
+          `部分接口失败，已保留成功结果：${errorText(reason)}`,
         );
       }
       toast.success(
@@ -492,7 +541,7 @@ export function AtomLibraryPanel() {
         },
       );
     } catch (err) {
-      const message = err instanceof Error ? err.message : "抓取失败";
+      const message = errorText(err);
       setError(message);
       toast.error(message);
     } finally {

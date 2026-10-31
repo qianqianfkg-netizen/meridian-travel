@@ -11,6 +11,7 @@ import { handleError, fail, ok } from "@/lib/server/api";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const OSRM_ENDPOINT = "https://router.project-osrm.org/route/v1/driving";
 
