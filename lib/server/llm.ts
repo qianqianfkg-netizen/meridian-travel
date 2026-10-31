@@ -1,5 +1,6 @@
 import { z, type ZodType } from "zod";
 import { resolveAiConfig } from "@/lib/server/ai-config";
+import { isDeepSeekBaseUrl } from "@/lib/ai-runtime";
 import type { AiResearchHit } from "@/types/ai";
 
 export class LlmNotConfiguredError extends Error {
@@ -67,6 +68,12 @@ type ChatArgs<T> = {
 type ChatChoice = {
   message?: {
     content?: string | Array<{ type?: string; text?: string }>;
+    /**
+     * DeepSeek reasoning models (e.g. deepseek-reasoner / flash variants) put
+     * the chain-of-thought here. Some deployments return an empty `content`
+     * while the actual JSON only appears in `reasoning_content`.
+     */
+    reasoning_content?: string | Array<{ type?: string; text?: string }>;
   };
   finish_reason?: string;
 };
@@ -272,6 +279,38 @@ export function extractAndParseJson(raw: string): unknown {
 }
 
 /* ------------------------------------------------------------------ */
+/* JSON output guidance & diagnostics                                   */
+/* ------------------------------------------------------------------ */
+
+const JSON_OUTPUT_INSTRUCTION =
+  "请直接输出合法的 JSON 对象，以 { 开头，以 } 结尾，不要输出任何解释文字。";
+
+const EMPTY_RETRY_SUFFIX =
+  "IMPORTANT: Output ONLY a valid JSON object starting with { and ending with }. Do not output empty spaces.";
+
+function ensureJsonInstruction(system: string): string {
+  // Always append the brace-delimited instruction unless it is already there;
+  // this is what replaces the (buggy for DeepSeek) response_format contract.
+  if (system.includes("以 { 开头")) return system;
+  return `${system}\n\n${JSON_OUTPUT_INSTRUCTION}`;
+}
+
+function responseDiagnostics(input: {
+  finishReason?: string;
+  contentText: string;
+  reasoningText: string;
+  raw: string;
+}): string {
+  return [
+    `finish_reason: ${input.finishReason ?? "unknown"}`,
+    `content_length: ${input.contentText.length}`,
+    `reasoning_length: ${input.reasoningText.length}`,
+    `raw_length: ${input.raw.length}`,
+    `preview: ${JSON.stringify(input.raw.slice(0, 100))}`,
+  ].join(", ");
+}
+
+/* ------------------------------------------------------------------ */
 /* Chat call                                                            */
 /* ------------------------------------------------------------------ */
 
@@ -282,16 +321,25 @@ async function callOnce<T>(
 ): Promise<{ parsed: T; raw: string }> {
   const config = await resolveAiConfig();
   if (!config.apiKey) throw new LlmNotConfiguredError();
+  // DeepSeek's official JSON mode is known to occasionally emit whitespace-only
+  // content for complex nested schemas (tokens are still billed). Never send
+  // `response_format` to DeepSeek; rely on prompt guidance + tolerant parsing.
+  const useJsonMode = jsonMode && !isDeepSeekBaseUrl(config.baseUrl);
+  const system = useJsonMode ? args.system : ensureJsonInstruction(args.system);
   const body = {
     model: args.model ?? config.model,
     messages: [
-      { role: "system", content: args.system },
+      { role: "system", content: system },
       ...extraMessages,
       { role: "user", content: args.user },
     ],
     temperature: args.temperature ?? 0.35,
     max_tokens: args.maxTokens ?? 8192,
-    ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
+    // Non-streaming is intentional: the two split requests already run in
+    // parallel, and hand-rolled SSE concatenation is the main source of empty
+    // content bugs.
+    stream: false,
+    ...(useJsonMode ? { response_format: { type: "json_object" } } : {}),
   };
 
   let response: Response;
@@ -326,8 +374,20 @@ async function callOnce<T>(
   const payload = (await response.json()) as ChatResponse;
   const choice = payload.choices?.[0];
   const finishReason = choice?.finish_reason;
-  const raw = contentToText(choice?.message?.content);
-  if (!raw.trim()) throw new LlmParseError("模型返回为空");
+  const contentText = contentToText(choice?.message?.content);
+  const reasoningText = contentToText(choice?.message?.reasoning_content);
+  // Prefer `content`; fall back to `reasoning_content` when the provider leaves
+  // `content` empty (some DeepSeek reasoning deployments do exactly that).
+  const raw = contentText.trim() ? contentText : reasoningText;
+  const diagnostics = responseDiagnostics({
+    finishReason,
+    contentText,
+    reasoningText,
+    raw,
+  });
+  if (!raw.trim()) {
+    throw new LlmParseError(`模型返回为空（${diagnostics}）`);
+  }
 
   let json: unknown;
   try {
@@ -343,12 +403,12 @@ async function callOnce<T>(
     }
     if (finishReason === "length") {
       throw new LlmTruncatedError(
-        `模型输出被截断（finish_reason=length，${raw.length} 字符）：JSON 不完整`,
+        `模型输出被截断（finish_reason=length，${raw.length} 字符）：JSON 不完整（${diagnostics}）`,
       );
     }
-    throw error instanceof LlmParseError
-      ? error
-      : new LlmParseError("无法解析模型输出");
+    const message =
+      error instanceof LlmParseError ? error.message : "无法解析模型输出";
+    throw new LlmParseError(`${message}（${diagnostics}）`);
   }
 
   const validated = args.schema.safeParse(json);
@@ -363,10 +423,10 @@ async function callOnce<T>(
       .join("; ");
     if (finishReason === "length") {
       throw new LlmTruncatedError(
-        `模型输出被截断（finish_reason=length）：${reason}`,
+        `模型输出被截断（finish_reason=length）：${reason}（${diagnostics}）`,
       );
     }
-    throw new LlmParseError(reason);
+    throw new LlmParseError(`${reason}（${diagnostics}）`);
   }
 
   return { parsed: validated.data, raw };
@@ -374,25 +434,30 @@ async function callOnce<T>(
 
 export async function chatJson<T>(args: ChatArgs<T>): Promise<T> {
   const repairAttempts = args.repairAttempts ?? 1;
+  // Default OFF: prompt guidance + tolerant extraction is safer than provider
+  // JSON modes (DeepSeek can return whitespace-only content for nested schemas).
+  let activeJsonMode = args.jsonMode ?? false;
   let lastError: unknown;
   let triedWithoutJsonMode = false;
+
   for (let attempt = 0; attempt <= repairAttempts; attempt += 1) {
     try {
-      const result = await callOnce(args, args.jsonMode ?? true);
+      const result = await callOnce(args, activeJsonMode);
       return result.parsed;
     } catch (error) {
       lastError = error;
       if (error instanceof LlmNotConfiguredError) throw error;
 
-      // Some OpenAI-compatible providers (including some DeepSeek models)
-      // reject `response_format`. Retry once without JSON mode before failing.
+      // Some OpenAI-compatible providers reject `response_format`. If it was
+      // explicitly enabled, retry once without it before failing.
       if (error instanceof LlmRequestError) {
         if (
           !triedWithoutJsonMode &&
-          args.jsonMode !== false &&
+          activeJsonMode &&
           (error.status === 400 || error.status === 422)
         ) {
           triedWithoutJsonMode = true;
+          activeJsonMode = false;
           try {
             const result = await callOnce(args, false);
             return result.parsed;
@@ -407,19 +472,26 @@ export async function chatJson<T>(args: ChatArgs<T>): Promise<T> {
       }
 
       if (attempt < repairAttempts) {
+        const isJsonIssue =
+          error instanceof LlmParseError || error instanceof LlmTruncatedError;
         const message =
-          error instanceof LlmParseError
-            ? error.message
-            : error instanceof Error
-              ? error.message
-              : "unknown error";
+          error instanceof Error ? error.message : "unknown error";
         const hint =
           error instanceof LlmTruncatedError
             ? "上一次输出因为 token 上限被截断。这次请精简字段文字、减少条目数量，务必输出结构完整且闭合的 JSON。"
-            : "上一次回答未通过 JSON 校验。这次必须只输出一个合法 JSON 对象，不要 markdown，不要解释。";
+            : "上一次回答没有返回可解析的 JSON（可能为空/含解释/Markdown）。这次必须只输出一个合法 JSON 对象，不要 markdown，不要解释，不要空白输出。";
+        if (isJsonIssue) {
+          activeJsonMode = false;
+        }
         args = {
           ...args,
+          // Fast deterministic retry: low temperature, no JSON mode, no extras.
+          ...(isJsonIssue ? { temperature: 0.3, jsonMode: false } : {}),
           system: `${args.system}\n\n${hint}（错误：${message}）`,
+          user:
+            isJsonIssue && typeof args.user === "string"
+              ? `${args.user}\n\n${EMPTY_RETRY_SUFFIX}`
+              : args.user,
         };
       }
     }

@@ -166,7 +166,9 @@ export async function generateCountryBriefing(
         maxTokens: 3000,
         temperature: 0.5,
         timeoutMs: 28_000,
-        repairAttempts: 0,
+        // Retries only fire on JSON/parse failures (fast), never on success;
+        // required for DeepSeek's occasional whitespace-only response.
+        repairAttempts: 1,
         lenient: (value) => lenientBriefingMeta(value, query),
       }),
       chatJson({
@@ -176,7 +178,7 @@ export async function generateCountryBriefing(
         maxTokens: 3000,
         temperature: 0.5,
         timeoutMs: 28_000,
-        repairAttempts: 0,
+        repairAttempts: 1,
         lenient: lenientDeepDiveEnvelope,
       }),
     ]);
