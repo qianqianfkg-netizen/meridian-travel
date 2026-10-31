@@ -4,6 +4,7 @@ import {
   type AiBriefingMetaDraft,
   type AiDeepDiveEnvelope,
 } from "@/lib/server/briefing-schema";
+import { normaliseFoods } from "@/lib/briefing-food-utils";
 
 /**
  * Partial-schema fallback for the country briefing.
@@ -232,7 +233,8 @@ function buildHighlights(value: unknown): AiBriefingDraft["iconicHighlights"] {
       };
     })
     .filter((item): item is NonNullable<typeof item> => Boolean(item))
-    .slice(0, 6);
+    // Single-row gallery: never render more than four "初见山河" cards.
+    .slice(0, 4);
   while (list.length < 4) {
     list.push(HIGHLIGHT_DEFAULTS[list.length]!);
   }
@@ -258,29 +260,17 @@ function buildPracticalInfo(value: unknown): AiBriefingDraft["practicalInfo"] {
 }
 
 function buildFoods(value: unknown): AiBriefingDraft["signatureFoods"] {
-  const foods = pickArray(value)
-    .map((item) => {
-      const food = asRecord(item);
-      const name = pickText(food.name, "", 80);
-      if (!name) return null;
-      return {
-        name,
-        description: pickText(
-          food.description,
-          "风味与吃法待补充，可刷新重新生成。",
-          400,
-        ),
-      };
-    })
-    .filter((item): item is NonNullable<typeof item> => Boolean(item))
-    .slice(0, 8);
+  // Accept `foods / dishes / cuisine / signatureDishes / restaurants` aliases
+  // and `title / summary / reason` item keys, so a naming mismatch alone can
+  // never produce the safe-placeholder cards.
+  const foods = normaliseFoods(value);
   while (foods.length < 3) {
     foods.push({
       name: `当地风味 ${foods.length + 1}`,
-      description: "模型本次输出不完整，此处为安全占位，可刷新重新生成。",
+      description: "模型本次输出不完整，此处为安全占位，可点击刷新重新生成。",
     });
   }
-  return foods;
+  return foods.slice(0, 4);
 }
 
 function buildTaboos(value: unknown): string[] {
@@ -383,7 +373,14 @@ export function lenientBriefingDraft(
     iconicHighlights: buildHighlights(raw.iconicHighlights),
     practicalInfo: buildPracticalInfo(raw.practicalInfo),
     customsAndTaboos: buildTaboos(raw.customsAndTaboos),
-    signatureFoods: buildFoods(raw.signatureFoods),
+    signatureFoods: buildFoods(
+      raw.signatureFoods ??
+        raw.foods ??
+        raw.dishes ??
+        raw.cuisine ??
+        raw.signatureDishes ??
+        raw.restaurants,
+    ),
     deepDive: buildDeepDive(deepDiveRaw),
   };
 
@@ -400,7 +397,7 @@ export function sanitiseFinalBriefing(
   if (!/^#[0-9a-fA-F]{6}$/.test(accent)) delete next.accent;
   if (Array.isArray(next.heroStats)) next.heroStats = next.heroStats.slice(0, 5);
   if (Array.isArray(next.iconicHighlights)) {
-    next.iconicHighlights = next.iconicHighlights.slice(0, 6);
+    next.iconicHighlights = next.iconicHighlights.slice(0, 4);
   }
   if (Array.isArray(next.customsAndTaboos)) {
     next.customsAndTaboos = next.customsAndTaboos.slice(0, 12);

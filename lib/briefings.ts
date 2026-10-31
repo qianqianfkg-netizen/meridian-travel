@@ -652,10 +652,13 @@ export const archiveBriefings: CountryBriefing[] = ARCHIVE_SEED.map(
       geography: briefing.geography ?? extra?.geography,
       iconicHighlights: (
         briefing.iconicHighlights ?? extra?.iconicHighlights
-      )?.map((highlight) => ({
-        ...highlight,
-        coordinates: highlight.coordinates ?? HIGHLIGHT_COORDS[highlight.name],
-      })),
+      )
+        ?.map((highlight) => ({
+          ...highlight,
+          coordinates: highlight.coordinates ?? HIGHLIGHT_COORDS[highlight.name],
+        }))
+        // The gallery renders a single row of four cards.
+        .slice(0, 4),
       deepDive: {
         ...briefing.deepDive,
         geographyAndEndowment:

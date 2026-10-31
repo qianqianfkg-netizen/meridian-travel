@@ -324,6 +324,15 @@ function pickContent(messages) {
   if (system.includes("交通票据")) {
     return { type: "flight", code: "MU515", departurePlace: "上海浦东 PVG", arrivalPlace: "大阪关西 KIX", departureTime: "2026-11-12 09:05", arrivalTime: "2026-11-12 12:20", notes: "Seat 32A, Passenger SAMPLE PASSENGER, Confirmation MU7K2P", confidence: 0.96 };
   }
+  if (system.includes("美食编辑")) {
+    return {
+      signatureFoods: [
+        { name: "Ceviche", description: "生鱼用青柠汁与辣椒腌熟，配玉米与红薯，酸辣清爽。" },
+        { name: "Lomo Saltado", description: "牛肉番茄大火快炒配薯条米饭，中式炒锅的秘鲁变体。" },
+        { name: "Anticuchos", description: "炭烤牛心串刷辣椒酱，街头夜宵的经典代表。" },
+      ],
+    };
+  }
   if (system.includes("国家基础档案") || system.includes("风物志编辑")) {
     const user = (messages || [])
       .filter((m) => m.role === "user")

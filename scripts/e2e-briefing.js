@@ -191,7 +191,7 @@ async function main() {
       .evaluate((element) => element.naturalWidth > 0),
   );
 
-  /* ---------------- four-chapter reader + geography map ---------------- */
+  /* ---------------- four-chapter reader (text-only geography) ---------------- */
   record(
     "deep dive has four chapters",
     (await page.locator('[data-testid^="chapter-toggle-"]').count()) === 4,
@@ -203,147 +203,37 @@ async function main() {
     ),
   );
   record(
-    "geography map card renders",
-    (await page.getByTestId("geography-map-card").count()) === 1,
-  );
-  await page.getByTestId("geography-map-card").scrollIntoViewIfNeeded();
-  await page
-    .waitForSelector('[data-testid="geography-maplibre"] canvas', {
-      timeout: 10_000,
-    })
-    .catch(() => undefined);
-  await page.waitForTimeout(1_200);
-  const mapCanvas = await page
-    .getByTestId("geography-maplibre")
-    .locator("canvas")
-    .evaluate((element) => ({
-      width: element.getBoundingClientRect().width,
-      height: element.getBoundingClientRect().height,
-    }));
-  record(
-    "MapLibre canvas is mounted at terrain-card size",
-    mapCanvas.width > 200 && mapCanvas.height >= 220,
-    `${Math.round(mapCanvas.width)}×${Math.round(mapCanvas.height)}`,
-  );
-  const mapMeta = await page
-    .getByTestId("geography-map-card")
-    .evaluate((element) => ({
-      basemap: element.getAttribute("data-basemap"),
-      center: element.getAttribute("data-center"),
-      zoom: element.getAttribute("data-zoom"),
-      interactive: element.getAttribute("data-interactive"),
-    }));
-  record(
-    "map is centered on Japan bounds with a country-scale zoom",
-    mapMeta.center?.startsWith("34.80,134.00") &&
-      Number(mapMeta.zoom) >= 3 &&
-      Number(mapMeta.zoom) <= 6,
-    `${mapMeta.center} @ z${mapMeta.zoom}`,
+    "geography map card is removed",
+    (await page.getByTestId("geography-map-card").count()) === 0 &&
+      (await page.locator('[data-testid="geography-maplibre"]').count()) === 0,
   );
   record(
-    "MapLibre uses the keyless Esri shaded-relief basemap",
-    mapMeta.basemap === "esri-shaded-relief",
-    mapMeta.basemap ?? "missing",
-  );
-  const mapFilter = await page
-    .getByTestId("geography-maplibre")
-    .evaluate((element) => getComputedStyle(element).filter);
-  record(
-    "terrain map carries the warm sepia magazine filter",
-    mapFilter.includes("sepia(0.4)") &&
-      mapFilter.includes("brightness(0.9)") &&
-      mapFilter.includes("saturate(0.55)"),
-    mapFilter,
-  );
-  record(
-    "map is interaction-locked by default",
-    mapMeta.interactive === "false",
-    mapMeta.interactive ?? "missing",
-  );
-
-  const scrollBeforeWheel = await page.evaluate(() => window.scrollY);
-  const mapBox = await page.getByTestId("geography-maplibre").boundingBox();
-  if (mapBox) {
-    await page.mouse.move(
-      mapBox.x + mapBox.width / 2,
-      mapBox.y + mapBox.height / 2,
-    );
-    await page.mouse.wheel(0, 420);
-  }
-  await page.waitForTimeout(450);
-  const scrollAfterWheel = await page.evaluate(() => window.scrollY);
-  record(
-    "locked map lets the page wheel-scroll past it",
-    scrollAfterWheel !== scrollBeforeWheel,
-    `${scrollBeforeWheel} → ${scrollAfterWheel}`,
-  );
-
-  await page.getByTestId("geography-explore-toggle").click();
-  await page.waitForTimeout(300);
-  const exploreOn = await page
-    .getByTestId("geography-map-card")
-    .getAttribute("data-interactive");
-  await page.getByTestId("geography-explore-toggle").click();
-  await page.waitForTimeout(250);
-  const exploreOff = await page
-    .getByTestId("geography-map-card")
-    .getAttribute("data-interactive");
-  record(
-    "自由探索 toggles drag / zoom on and locks it again",
-    exploreOn === "true" && exploreOff === "false",
-    `${exploreOn} → ${exploreOff}`,
-  );
-  const cardText = (await page.getByTestId("geography-map-card").textContent()) ?? "";
-  record(
-    "Chinese four-neighbour labels sit on all four edges",
-    ["北：", "南：", "东：", "西："].every((label) =>
-      cardText.includes(label),
-    ),
-    cardText.replace(/\s+/g, " ").slice(0, 84),
-  );
-  record(
-    "capital and terrain feature pins are annotated in Chinese",
-    (await page.getByTestId("geography-capital-pin").count()) === 1 &&
-      (await page.getByTestId("geography-feature-pin").count()) >= 2,
-    `capital=${await page.getByTestId("geography-capital-pin").count()} features=${await page.getByTestId("geography-feature-pin").count()}`,
+    "geography chapter renders pure prose",
+    (await page.getByTestId("geography-prose").count()) === 1 &&
+      (await page.locator('[data-testid="geography-prose"] p').count()) >= 2,
   );
   const geographyLayout = await page.evaluate(() => {
     const prose = document.querySelector('[data-testid="geography-prose"]');
-    const card = document.querySelector('[data-testid="geography-map-card"]');
-    if (!prose || !card) return null;
-    const proseBox = prose.getBoundingClientRect();
-    const cardBox = card.getBoundingClientRect();
-    return {
-      proseWidth: proseBox.width,
-      proseRight: proseBox.right,
-      cardLeft: cardBox.left,
-      cardWidth: cardBox.width,
-      cardHeight: cardBox.height,
-    };
+    if (!prose) return null;
+    const box = prose.getBoundingClientRect();
+    return { width: box.width, hasMap: Boolean(document.querySelector('[data-testid="geography-map-card"]')) };
   });
   record(
-    "geography chapter uses 7/5 left-text right-map layout",
-    Boolean(
-      geographyLayout &&
-        geographyLayout.cardLeft >= geographyLayout.proseRight &&
-        geographyLayout.cardWidth <= 360 &&
-        geographyLayout.cardHeight <= 360,
-    ),
-    geographyLayout
-      ? `prose ${Math.round(geographyLayout.proseWidth)} / card ${Math.round(geographyLayout.cardWidth)}×${Math.round(geographyLayout.cardHeight)}`
-      : "missing",
+    "geography prose spans the full reading column",
+    Boolean(geographyLayout && !geographyLayout.hasMap && geographyLayout.width > 480),
+    geographyLayout ? `width ${Math.round(geographyLayout.width)}` : "missing",
   );
   const readingOrder = await page.evaluate(() =>
     Array.from(
       document.querySelectorAll(
-        '[data-testid="iconic-highlights"], [data-testid="geography-map-card"], [data-testid="clock-destination"]',
+        '[data-testid="iconic-highlights"], [data-testid="geography-prose"], [data-testid="clock-destination"]',
       ),
     ).map((element) => element.getAttribute("data-testid")),
   );
   record(
     "five-layer reading order (toolbox → deep dive → highlights)",
     readingOrder[0] === "clock-destination" &&
-      readingOrder[1] === "geography-map-card" &&
+      readingOrder[1] === "geography-prose" &&
       readingOrder[2] === "iconic-highlights",
     readingOrder.join(" → "),
   );

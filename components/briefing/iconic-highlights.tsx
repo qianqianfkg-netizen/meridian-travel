@@ -52,7 +52,8 @@ export function IconicHighlights({
   briefing: CountryBriefing;
   onSeed: (highlight: IconicHighlight) => void;
 }) {
-  const highlights = briefing.iconicHighlights ?? [];
+  // Single-row "初见山河" gallery: hard cap at four cards.
+  const highlights = (briefing.iconicHighlights ?? []).slice(0, 4);
   const [failed, setFailed] = React.useState<Record<number, boolean>>({});
 
   React.useEffect(() => {
@@ -83,7 +84,7 @@ export function IconicHighlights({
         </span>
       </div>
 
-      <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         {highlights.map((highlight, index) => {
           const src =
             !failed[index] && highlight.imageUrl

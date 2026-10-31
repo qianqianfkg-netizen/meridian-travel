@@ -13,7 +13,6 @@ import {
 import { toast } from "sonner";
 import type { CountryBriefing } from "@/types/schema";
 import { isArchiveBriefing } from "@/lib/briefings";
-import { GeographyMapCard } from "@/components/briefing/geography-map-card";
 import { cn } from "@/lib/utils";
 
 type ChapterKey =
@@ -417,37 +416,24 @@ export function BriefingReader({ briefing }: { briefing: CountryBriefing }) {
                     data-testid={`chapter-body-${index}`}
                     className="mt-5 w-full"
                   >
-                    {chapter.key === "geographyAndEndowment" ? (
-                      <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12">
-                        <div
-                          data-testid="geography-prose"
-                          className="space-y-4 lg:col-span-7"
+                    <div
+                      className="space-y-4"
+                      data-testid={
+                        chapter.key === "geographyAndEndowment"
+                          ? "geography-prose"
+                          : undefined
+                      }
+                    >
+                      {paragraphs.map((paragraph, paragraphIndex) => (
+                        <p
+                          key={`${chapter.key}-${paragraphIndex}`}
+                          className="break-words text-justify text-[15px] leading-[1.9] text-foreground/85 md:text-[16px]"
                         >
-                          {paragraphs.map((paragraph, paragraphIndex) => (
-                            <p
-                              key={`${chapter.key}-${paragraphIndex}`}
-                              className="break-words text-justify text-[15px] leading-[1.9] text-foreground/85 md:text-[16px]"
-                            >
-                              {paragraph}
-                            </p>
-                          ))}
-                        </div>
-                        <div className="w-full lg:col-span-5 lg:sticky lg:top-24 lg:justify-self-end">
-                          <GeographyMapCard briefing={briefing} />
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="space-y-4">
-                        {paragraphs.map((paragraph, paragraphIndex) => (
-                          <p
-                            key={`${chapter.key}-${paragraphIndex}`}
-                            className="break-words text-justify text-[15px] leading-[1.9] text-foreground/85 md:text-[16px]"
-                          >
-                            {paragraph}
-                          </p>
-                        ))}
-                      </div>
-                    )}
+                          {paragraph}
+                        </p>
+                      ))}
+                    </div>
+
                   </div>
                 ) : null}
               </section>

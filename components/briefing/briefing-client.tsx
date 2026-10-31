@@ -126,6 +126,7 @@ export function BriefingClient({ initialCode }: { initialCode?: string }) {
   );
 
   const [generating, setGenerating] = React.useState(false);
+  const [foodsRefreshing, setFoodsRefreshing] = React.useState(false);
   const [progress, setProgress] = React.useState(PROGRESS_STEPS[0]!);
   const [meta, setMeta] = React.useState<GenerationMeta | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -378,6 +379,76 @@ export function BriefingClient({ initialCode }: { initialCode?: string }) {
       window.clearInterval(timer);
       setGenerating(false);
       setProgress(PROGRESS_STEPS[0]!);
+    }
+  }
+
+  /** Re-generate only the food gallery (keeps the rest of the dossier). */
+  async function refreshFoods() {
+    if (foodsRefreshing) return;
+    setFoodsRefreshing(true);
+    try {
+      const response = await fetch("/api/briefing/foods", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ countryName: active.countryName }),
+      });
+      const raw = (await response.json().catch(() => null)) as unknown;
+      if (!response.ok) {
+        const record =
+          raw && typeof raw === "object"
+            ? (raw as Record<string, unknown>)
+            : null;
+        throw new Error(
+          record?.error ? String(record.error) : `HTTP ${response.status}`,
+        );
+      }
+      const record =
+        raw && typeof raw === "object"
+          ? (raw as Record<string, unknown>)
+          : null;
+      const list = Array.isArray(record?.signatureFoods)
+        ? record.signatureFoods
+        : [];
+      const foods = list
+        .map((item) => {
+          const entry =
+            item && typeof item === "object"
+              ? (item as Record<string, unknown>)
+              : null;
+          const name =
+            typeof entry?.name === "string" ? entry.name.trim() : "";
+          const description =
+            typeof entry?.description === "string"
+              ? entry.description.trim()
+              : "";
+          return name && description ? { name, description } : null;
+        })
+        .filter((item): item is { name: string; description: string } =>
+          Boolean(item),
+        )
+        .slice(0, 4);
+      if (foods.length < 3) {
+        throw new Error("模型没有返回足够的美食条目，请稍后重试");
+      }
+      addBriefing(
+        {
+          ...active,
+          signatureFoods: foods,
+          updatedAt: new Date().toISOString(),
+        },
+        { activate: false },
+      );
+      toast.success("美食图鉴已重新生成", {
+        description: `「${active.countryName}」· ${foods.length} 道`,
+      });
+    } catch (error) {
+      toast.error(
+        `美食图鉴刷新失败：${
+          error instanceof Error ? error.message : "未知错误"
+        }`,
+      );
+    } finally {
+      setFoodsRefreshing(false);
     }
   }
 
@@ -799,7 +870,11 @@ export function BriefingClient({ initialCode }: { initialCode?: string }) {
             <TabooCard briefing={active} />
           </div>
           <div className="lg:col-span-7">
-            <FoodsCard briefing={active} />
+            <FoodsCard
+              briefing={active}
+              onRefresh={() => void refreshFoods()}
+              refreshing={foodsRefreshing}
+            />
           </div>
         </div>
       </section>

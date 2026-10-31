@@ -12,12 +12,11 @@ export const ATTRACTION_ATOM_SYSTEM = `你是 Meridian 造物工作台的「景�
 1. 只输出真实存在、可核验的景点；不确定的地点宁可不写，绝不编造。
 2. 坐标必须尽量精确（纬度 -90~90，经度 -180~180），同一城市的点不能重叠成同一个坐标。
 3. durationHours 必须是 0.5 的整数倍（0.5 / 1 / 1.5 / 2 / 2.5 …）。
-4. historicalBackground 写 160–320 字的深度历史与人文背景，要讲清「它为什么是今天这个样子」，拒绝百科摘要与空话。
-5. bestTimeToVisit 必须给出具体时段与原因，例如「清晨 7 点避开旅行团且顺光」。
-6. routeSuggestion 必须说明与周边哪 1–2 个点如何串联、步行或车程多久。
-7. precautions 写避坑、着装、防骗、排队等可执行注意事项。
-8. images 给 1–3 个真实可访问的图片 URL，优先 Wikimedia Commons（Special:FilePath）或 Unsplash；没有把握时给 Unsplash 通用图。
-9. ticketInfo 与 openingHours 不确定时明确写「以现场公示为准」，不要伪造精确价格。
+4. 本次是「极速抓取」，必须极致精简：summary 30–45 字；historicalBackground 不超过 60 字；bestTimeToVisit / routeSuggestion / precautions 各不超过 30 字。
+5. 只保留核心字段：name / nameEn / city / country / countryCode / lat / lng / address / categoryLabel / summary / durationHours / ticketInfo / openingHours / highlights；其余长文字段可以省略。
+6. 不要输出 images 字段（配图由前端兜底生成）。
+7. ticketInfo 与 openingHours 不确定时明确写「以现场公示为准」，不要伪造精确价格。
+8. 只返回 5–6 个最核心、最能形成合理动线的地标，不要贪多。
 
 ${JSON_RULES}
 
@@ -54,7 +53,7 @@ export function attractionAtomUserPrompt(
   destination: string,
   research: string,
   today: string,
-  count = 8,
+  count = 6,
   scopeInstruction = "",
 ) {
   return `今天日期：${today}
@@ -75,9 +74,9 @@ export const RESTAURANT_ATOM_SYSTEM = `你是 Meridian 造物工作台的「餐�
 2. googleRating 是 0–5 的一位小数；overallScore 是你综合跨平台口碑给的 0–100 分。
 3. sentimentTags 必须 3–5 个，同时包含 positive 与 negative，countText 必须是带数量级的字符串（如 "1000+"、"500+"、"200+"），不能写「很多」。
 4. 标签必须来自真实评价语义，例如「菜品美味 / 价格实惠 / 排队较久 / 菜品不佳 / 服务冷淡」，不要只写「好吃 / 不好吃」。
-5. summaryEvaluation 是一句 30–60 字的犀利总结，必须同时说清「值得为什么去」与「要付出什么代价」。
+5. 本次是「极速抓取」，summaryEvaluation 控制在 30–45 字，必须同时说清「值得为什么去」与「要付出什么代价」；openingHours / cuisine / signatureDish 各不超过 20 字。
 6. categoryLabel 要具体，例如「当地传统瓦罐烤肉」「必比登推荐」「博斯普鲁斯海景天台」「百年老字号甜品」。
-7. images 给 1–3 个真实图片 URL（Wikimedia / Unsplash）；coordinates 尽量精确。
+7. 不要输出 images 字段；coordinates 尽量精确。
 8. durationHours 是 0.5 的整数倍。
 
 ${JSON_RULES}
@@ -120,7 +119,7 @@ export function restaurantAtomUserPrompt(
   cityOrArea: string,
   research: string,
   today: string,
-  count = 7,
+  count = 4,
   scopeInstruction = "",
 ) {
   return `今天日期：${today}

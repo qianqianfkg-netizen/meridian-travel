@@ -560,8 +560,8 @@ export async function searchWeb(
         include_answer: true,
         max_results: maxResults,
       }),
-      // Tavily is a latency optimisation, never a blocker: hard 3.5s cap.
-      signal: AbortSignal.timeout(3500),
+      // Tavily is a latency optimisation, never a blocker: hard 2.5s cap.
+      signal: AbortSignal.timeout(2500),
     });
     if (!response.ok) return [];
     const parsed = TavilyResultSchema.parse(await response.json());

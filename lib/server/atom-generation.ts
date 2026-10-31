@@ -1359,7 +1359,8 @@ export async function generateAttractionAtoms(
     ? findArchiveAtomExact(destination)
     : findArchiveAtom(destination);
   const granularity = atomGranularity(destination, archive, landmark);
-  const count = input.count && input.count > 0 ? Math.min(10, input.count) : 8;
+  // Latency budget: 5–6 core landmarks only.
+  const count = input.count && input.count > 0 ? Math.min(8, input.count) : 6;
 
   /* ---------------------------- paste mode --------------------------- */
   if (input.mode === "paste") {
@@ -1609,7 +1610,7 @@ export async function generateAttractionAtoms(
   }
 
   try {
-    const targetCount = granularity === "landmark" ? 5 : count;
+    const targetCount = granularity === "landmark" ? 4 : count;
     const query = `${destination} ${
       input.theme ?? ""
     } 必去景点 门票 开放时间 最佳时段 动线 攻略`;
@@ -1624,9 +1625,9 @@ export async function generateAttractionAtoms(
         scopeInstruction(destination, granularity),
       ),
       schema: AttractionEnvelopeSchema,
-      maxTokens: 8192,
+      maxTokens: 3000,
       temperature: 0.35,
-      timeoutMs: 55_000,
+      timeoutMs: 20_000,
       repairAttempts: 1,
       lenient: lenientAttractionEnvelope,
     });
@@ -1650,7 +1651,8 @@ export async function generateAttractionAtoms(
     if (!focused.length) {
       throw new AtomRequestError("模型没有返回可用的景点原子，请重试", 502);
     }
-    const calibrated = await safeCalibrate(focused, { maxLookups: 3 });
+    // Latency budget: at most one external geocode lookup per search request.
+    const calibrated = await safeCalibrate(focused, { maxLookups: 1 });
     const attractions = calibrated.atoms;
     await safeWriteCache(cacheKey, "attraction", attractions, {
       destination,
@@ -1736,7 +1738,8 @@ export async function generateRestaurantAtoms(
     ? findArchiveAtomExact(destination)
     : findArchiveAtom(destination);
   const granularity = atomGranularity(destination, archive, landmark);
-  const count = input.count && input.count > 0 ? Math.min(8, input.count) : 7;
+  // Latency budget: 3–4 restaurants only.
+  const count = input.count && input.count > 0 ? Math.min(5, input.count) : 4;
   const cacheKey = restaurantCacheKey(destination, input.cityOrArea);
 
   if (!input.forceRefresh && granularity !== "landmark") {
@@ -1849,7 +1852,7 @@ export async function generateRestaurantAtoms(
   }
 
   try {
-    const targetCount = granularity === "landmark" ? 5 : count;
+    const targetCount = granularity === "landmark" ? 4 : count;
     const research = await searchWeb(
       `${destination} ${input.cityOrArea ?? ""} 餐厅 推荐 评价 排队 人均 必比登`,
       5,
@@ -1865,9 +1868,9 @@ export async function generateRestaurantAtoms(
         scopeInstruction(destination, granularity),
       ),
       schema: RestaurantEnvelopeSchema,
-      maxTokens: 8192,
+      maxTokens: 3000,
       temperature: 0.35,
-      timeoutMs: 55_000,
+      timeoutMs: 20_000,
       repairAttempts: 1,
       lenient: lenientRestaurantEnvelope,
     });
@@ -1889,7 +1892,7 @@ export async function generateRestaurantAtoms(
     if (!normalised.length) {
       throw new AtomRequestError("模型没有返回可用的餐厅原子，请重试", 502);
     }
-    const calibrated = await safeCalibrate(normalised, { maxLookups: 3 });
+    const calibrated = await safeCalibrate(normalised, { maxLookups: 1 });
     const restaurants = calibrated.atoms;
     await safeWriteCache(cacheKey, "restaurant", restaurants, {
       destination,

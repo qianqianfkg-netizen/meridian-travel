@@ -128,7 +128,7 @@ export const COUNTRY_BRIEFING_SYSTEM = `你是一位兼具深厚历史底蕴、�
 2. exchangeRateToCNY 表示「1 单位当地货币可兑换多少人民币」，必须是正数；后端会再以 open.er-api.com 当日中间价校准。
 3. religion 必须精简：只保留占比超过 1/3 的宗教/无宗教群体，低于 1/3 的教派、少数群体不要列出；若没有任何群体超过 1/3，则只保留占比最高的前两项。禁止写「宗教信仰自由」这类空话。
 4. geography 必须填满：region、terrainSummary、bounds、capital、neighbors、areaKm2、areaComparison、population、highestPoint、lowestPoint、coreRivers、coreRanges、climateZones、features 均不可缺失；highestPoint / lowestPoint 的 elevationM 为米（最低点可为负数），coreRivers 给 2–4 项、coreRanges 给 1–3 项、climateZones 给 1–3 项，features 给 3–6 个山河湖海/地形要素并尽量给出 x/y 相对位置（0–100）。
-5. iconicHighlights 必须 4–6 项，每项都要有中文名、英文名、城市与一句 25–45 字的画面感 oneLiner；不要输出任何图片 URL，图片由后端从 Wikimedia Commons 检索。
+5. iconicHighlights 必须最多 4 项（单行展示），每项都要有中文名、英文名、城市与一句 25–45 字的画面感 oneLiner；不要输出任何图片 URL，图片由后端从 Wikimedia Commons 检索。
 6. customsAndTaboos 必须是 4–6 条具体、可执行的行为禁忌，不要写「尊重当地文化」这类空话。
 7. signatureFoods 必须是 4–6 种传统或国民美食，说明风味与吃法，不要只列菜名。
 8. deepDive.geographyAndEndowment 必须作为第一章，先讲地理宿命：板块位置、面积（与中国省份类比）、人口、地形分布、东/南/西/北四邻与海洋，以及它如何决定战略地位、物产与历史。
@@ -375,13 +375,13 @@ export const COUNTRY_BRIEFING_META_SYSTEM = `你是 Meridian 的风物志编辑�
   },
   "customsAndTaboos": ["3–5 条具体、可执行的禁忌"],
   "signatureFoods": [
-    {"name": "餐厅 / 代表美食名", "description": "50–80 字的风味与吃法"}
+    {"name": "具体菜名 / 餐厅名", "description": "30–45 字的风味与吃法"}
   ]
 }
 
 硬性节奏约束：
-1. iconicHighlights 恰好 4–6 个，每个 oneLiner 控制在 50–80 字，不写背景长文。
-2. signatureFoods（餐厅 / 美食速览）恰好 3–4 家，description 控制在 50–80 字。
+1. iconicHighlights 恰好 4 个（固定 4，单行展示），每个 oneLiner 控制在 50–80 字，不写背景长文。
+2. signatureFoods（餐厅 / 美食速览）恰好 3–4 家，字段名必须是 signatureFoods，description 控制在 30–45 字，必须写具体菜名与风味/吃法，严禁占位空话。
 3. customsAndTaboos 3–5 条，每条 ≤ 40 字。
 4. geography 各字段尽量短：terrainSummary ≤ 35 字，其余一句话即可。
 5. 不要输出任何图片 URL；不要输出 deepDive、sections 等长文字段。

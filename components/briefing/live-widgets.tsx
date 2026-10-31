@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import type { CountryBriefing, FxSnapshot } from "@/types/schema";
 import { currencyDigits, currencySymbol } from "@/lib/briefings";
+import { needsFoodsRefresh } from "@/lib/briefing-food-utils";
 import { cn } from "@/lib/utils";
 
 /* ------------------------------------------------------------------ */
@@ -503,10 +504,21 @@ export function TabooCard({ briefing }: { briefing: CountryBriefing }) {
   );
 }
 
-export function FoodsCard({ briefing }: { briefing: CountryBriefing }) {
+export function FoodsCard({
+  briefing,
+  onRefresh,
+  refreshing = false,
+}: {
+  briefing: CountryBriefing;
+  /** One-click retry when the gallery still contains safe placeholders. */
+  onRefresh?: () => void;
+  refreshing?: boolean;
+}) {
+  const showRefresh =
+    Boolean(onRefresh) && needsFoodsRefresh(briefing.signatureFoods);
   return (
     <section className="surface h-full p-5">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <UtensilsCrossed className="h-3.5 w-3.5 text-clay" strokeWidth={1.7} />
           <div>
@@ -516,9 +528,25 @@ export function FoodsCard({ briefing }: { briefing: CountryBriefing }) {
             </h3>
           </div>
         </div>
-        <span className="font-mono text-[9px] text-muted-foreground">
-          {briefing.signatureFoods.length} 道
-        </span>
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="font-mono text-[9px] text-muted-foreground">
+            {briefing.signatureFoods.length} 道
+          </span>
+          {showRefresh ? (
+            <button
+              type="button"
+              data-testid="foods-refresh"
+              onClick={onRefresh}
+              disabled={refreshing}
+              className="inline-flex items-center gap-1 rounded-full border border-clay/30 bg-clay/[0.06] px-2 py-1 text-[9px] text-clay transition-colors hover:bg-clay/15 disabled:opacity-60"
+            >
+              <RefreshCw
+                className={cn("h-2.5 w-2.5", refreshing && "animate-spin")}
+              />
+              {refreshing ? "重试中…" : "重新生成美食"}
+            </button>
+          ) : null}
+        </div>
       </div>
       <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
         {briefing.signatureFoods.map((food) => (
