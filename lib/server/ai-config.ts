@@ -4,6 +4,7 @@ import {
   AI_RUNTIME_HEADERS,
   DEFAULT_AI_BASE_URL,
   clampRuntimeField,
+  isDeepSeekBaseUrl,
   maskSecret,
   providerHostFor,
   suggestedModelFor,
@@ -131,6 +132,26 @@ function mergeRuntime(
   return merged;
 }
 
+const REASONING_MODEL_PATTERN = /(deepseek[-_](reasoner|flash|r1)|reasoner|thinking)/i;
+
+/**
+ * DeepSeek reasoning/thinking models can consume the entire `max_tokens`
+ * budget in `reasoning_content` (content_length: 0, finish_reason: length).
+ * Map them to the plain `deepseek-chat` model unless the operator explicitly
+ * opts in with `LLM_ALLOW_REASONING=1`.
+ */
+function normaliseModelForBaseUrl(model: string, baseUrl: string): string {
+  if (!isDeepSeekBaseUrl(baseUrl)) return model;
+  if (process.env.LLM_ALLOW_REASONING === "1") return model;
+  if (REASONING_MODEL_PATTERN.test(model)) {
+    console.warn(
+      `[ai] reasoning model "${model}" mapped to deepseek-chat to avoid token exhaustion`,
+    );
+    return "deepseek-chat";
+  }
+  return model;
+}
+
 export async function resolveAiConfig(): Promise<ResolvedAiConfig> {
   const headerConfig = readHeaderRuntimeConfig();
   const runtime = mergeRuntime(await readRuntime(), headerConfig);
@@ -163,8 +184,8 @@ export async function resolveAiConfig(): Promise<ResolvedAiConfig> {
   return {
     apiKey,
     baseUrl,
-    model,
-    visionModel,
+    model: normaliseModelForBaseUrl(model, baseUrl),
+    visionModel: normaliseModelForBaseUrl(visionModel, baseUrl),
     tavilyKey,
     source,
   };

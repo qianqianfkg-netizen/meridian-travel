@@ -68,6 +68,7 @@ export async function generateBriefingFoods(
     system: FOODS_SYSTEM,
     user: foodsUserPrompt(countryName.trim()),
     schema: BriefingFoodsSchema,
+    rootArrayKey: "signatureFoods",
     maxTokens: 900,
     temperature: 0.6,
     timeoutMs: 20_000,

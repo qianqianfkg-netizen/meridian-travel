@@ -34,6 +34,8 @@ export class LlmParseError extends Error {
 export class LlmTruncatedError extends LlmParseError {
   code = "AI_TRUNCATED";
   finishReason = "length";
+  /** True when the model burned the whole token budget on reasoning_content. */
+  reasoningRunaway = false;
   constructor(message: string) {
     super(message);
     this.name = "LlmTruncatedError";
@@ -58,11 +60,25 @@ type ChatArgs<T> = {
   repairAttempts?: number;
   jsonMode?: boolean;
   /**
+   * When the model returns a bare array but the schema expects
+   * `{ [rootArrayKey]: [...] }`, wrap it automatically (and vice versa).
+   */
+  rootArrayKey?: string;
+  /** Set when the schema itself expects a top-level array. */
+  expectRootArray?: boolean;
+  /**
    * Last-resort coercion: receives the (possibly salvaged) JSON value when
    * strict schema validation fails, and may fill secondary fields with safe
    * defaults instead of burning the already-spent tokens.
    */
   lenient?: (value: unknown) => T | null;
+};
+
+type CallOnceOptions = {
+  /** Temporary model override (e.g. reasoning model → deepseek-chat). */
+  modelOverride?: string;
+  /** Drop provider-specific reasoning params after they were rejected. */
+  stripReasoningParams?: boolean;
 };
 
 type ChatChoice = {
@@ -195,11 +211,7 @@ function closeOpenJson(prefix: string): string {
  * back to the previous `,` / `}` boundary, close the remaining brackets, and
  * try to parse. Returns `null` when nothing usable can be recovered.
  */
-export function salvageJsonObject(raw: string): unknown | null {
-  if (!raw || !raw.trim()) return null;
-  const cleaned = replaceSmartQuotes(
-    stripIllegalChars(stripCodeFences(raw)),
-  ).trim();
+function salvageJsonFromCleaned(cleaned: string): unknown | null {
   let slice = findJsonSlice(cleaned);
   if (!slice) {
     // Hard truncation: the provider stopped before emitting any closing brace.
@@ -239,6 +251,18 @@ export function salvageJsonObject(raw: string): unknown | null {
   return null;
 }
 
+export function salvageJsonObject(raw: string): unknown | null {
+  if (!raw || !raw.trim()) return null;
+  const base = stripIllegalChars(stripCodeFences(raw)).trim();
+  // Never rewrite smart quotes inside valid string values unless we must.
+  const direct = salvageJsonFromCleaned(base);
+  if (direct !== null) return direct;
+  if (/[“”‘’]/.test(base)) {
+    return salvageJsonFromCleaned(replaceSmartQuotes(base));
+  }
+  return null;
+}
+
 /**
  * The single tolerant JSON entry point for model output.
  *
@@ -249,18 +273,21 @@ export function salvageJsonObject(raw: string): unknown | null {
 export function extractAndParseJson(raw: string): unknown {
   if (!raw || !raw.trim()) throw new LlmParseError("模型返回为空");
 
-  const cleaned = replaceSmartQuotes(
-    stripIllegalChars(stripCodeFences(raw)),
-  ).trim();
+  const cleaned = stripIllegalChars(stripCodeFences(raw)).trim();
   const slice = findJsonSlice(cleaned);
   if (!slice) {
     throw new LlmParseError(`模型未返回 JSON 对象（前 120 字：${cleaned.slice(0, 120)}）`);
   }
 
+  // Parse the untouched slice first: globally replacing curly quotes would
+  // corrupt Chinese string values such as「“异国感”」and truncate the payload.
+  const smartQuoted = replaceSmartQuotes(slice);
   const variants = [
     slice,
     removeTrailingCommas(slice),
-    removeTrailingCommas(replaceSmartQuotes(slice)),
+    ...(smartQuoted !== slice
+      ? [removeTrailingCommas(smartQuoted), smartQuoted]
+      : []),
   ];
   for (const variant of variants) {
     try {
@@ -311,6 +338,73 @@ function responseDiagnostics(input: {
 }
 
 /* ------------------------------------------------------------------ */
+/* Reasoning guard & root-shape normalisation                           */
+/* ------------------------------------------------------------------ */
+
+const NO_REASONING_INSTRUCTION =
+  "Do NOT think or draft long reasoning steps. Output the final JSON response immediately without internal monologue.";
+
+function withNoReasoningInstruction(system: string): string {
+  if (system.includes("Do NOT think or draft long reasoning steps")) {
+    return system;
+  }
+  return `${NO_REASONING_INSTRUCTION}\n\n${system}`;
+}
+
+/**
+ * Normalise the parsed JSON root before schema validation:
+ * - schema expects `{ key: [...] }` but model returned `[...]` → wrap it;
+ * - schema expects an array but model returned `{ items|data|list: [...] }` →
+ *   unwrap the first array-valued property.
+ * This removes the `root: Expected object, received array` class of failures.
+ */
+export function normalizeJsonRoot(
+  value: unknown,
+  options: { arrayKey?: string; expectRootArray?: boolean } = {},
+): unknown {
+  const { arrayKey, expectRootArray } = options;
+
+  if (expectRootArray) {
+    if (Array.isArray(value)) return value;
+    if (value && typeof value === "object") {
+      const record = value as Record<string, unknown>;
+      for (const key of [
+        "items",
+        "data",
+        "list",
+        "results",
+        "atoms",
+        "attractions",
+        "restaurants",
+        "signatureFoods",
+        "deepDive",
+      ]) {
+        if (Array.isArray(record[key])) return record[key];
+      }
+      const firstArray = Object.values(record).find((entry) =>
+        Array.isArray(entry),
+      );
+      if (firstArray) return firstArray;
+    }
+    return value;
+  }
+
+  if (!arrayKey) return value;
+  if (Array.isArray(value)) return { [arrayKey]: value };
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    if (Array.isArray(record[arrayKey])) return value;
+    const firstArrayKey = Object.keys(record).find((key) =>
+      Array.isArray(record[key]),
+    );
+    if (firstArrayKey) {
+      return { ...record, [arrayKey]: record[firstArrayKey] };
+    }
+  }
+  return value;
+}
+
+/* ------------------------------------------------------------------ */
 /* Chat call                                                            */
 /* ------------------------------------------------------------------ */
 
@@ -318,16 +412,27 @@ async function callOnce<T>(
   args: ChatArgs<T>,
   jsonMode: boolean,
   extraMessages: Array<{ role: "user" | "assistant"; content: MessageContent }> = [],
+  options: CallOnceOptions = {},
 ): Promise<{ parsed: T; raw: string }> {
   const config = await resolveAiConfig();
   if (!config.apiKey) throw new LlmNotConfiguredError();
   // DeepSeek's official JSON mode is known to occasionally emit whitespace-only
   // content for complex nested schemas (tokens are still billed). Never send
   // `response_format` to DeepSeek; rely on prompt guidance + tolerant parsing.
-  const useJsonMode = jsonMode && !isDeepSeekBaseUrl(config.baseUrl);
-  const system = useJsonMode ? args.system : ensureJsonInstruction(args.system);
+  const deepseek = isDeepSeekBaseUrl(config.baseUrl);
+  const useJsonMode = jsonMode && !deepseek;
+  const system = withNoReasoningInstruction(
+    useJsonMode ? args.system : ensureJsonInstruction(args.system),
+  );
+  // DeepSeek thinking models can burn the entire token budget on
+  // `reasoning_content` (content_length: 0). Ask the provider to disable
+  // thinking; if it rejects the params, chatJson retries without them.
+  const suppressReasoning =
+    deepseek &&
+    process.env.LLM_ALLOW_REASONING !== "1" &&
+    !options.stripReasoningParams;
   const body = {
-    model: args.model ?? config.model,
+    model: options.modelOverride ?? args.model ?? config.model,
     messages: [
       { role: "system", content: system },
       ...extraMessages,
@@ -339,6 +444,9 @@ async function callOnce<T>(
     // parallel, and hand-rolled SSE concatenation is the main source of empty
     // content bugs.
     stream: false,
+    ...(suppressReasoning
+      ? { thinking: { type: "disabled" }, reasoning_effort: "none" }
+      : {}),
     ...(useJsonMode ? { response_format: { type: "json_object" } } : {}),
   };
 
@@ -376,22 +484,36 @@ async function callOnce<T>(
   const finishReason = choice?.finish_reason;
   const contentText = contentToText(choice?.message?.content);
   const reasoningText = contentToText(choice?.message?.reasoning_content);
-  // Prefer `content`; fall back to `reasoning_content` when the provider leaves
-  // `content` empty (some DeepSeek reasoning deployments do exactly that).
-  const raw = contentText.trim() ? contentText : reasoningText;
+  const contentEmpty = !contentText.trim();
+  const reasoningRunaway = contentEmpty && finishReason === "length";
   const diagnostics = responseDiagnostics({
     finishReason,
     contentText,
     reasoningText,
-    raw,
+    raw: contentEmpty ? "" : contentText,
   });
+  if (reasoningRunaway) {
+    // Never try to parse a half-written English reasoning draft. Ask chatJson
+    // for one fast retry with a non-reasoning model instead.
+    const runaway = new LlmTruncatedError(
+      `模型把 token 耗尽在 reasoning 上（reasoning_length: ${reasoningText.length}，content_length: 0），已触发极速降级重试（${diagnostics}）`,
+    );
+    runaway.reasoningRunaway = true;
+    throw runaway;
+  }
+  // Prefer `content`; fall back to `reasoning_content` only when the model
+  // finished normally but left `content` empty.
+  const raw = contentText.trim() ? contentText : reasoningText;
   if (!raw.trim()) {
     throw new LlmParseError(`模型返回为空（${diagnostics}）`);
   }
 
   let json: unknown;
   try {
-    json = extractAndParseJson(raw);
+    json = normalizeJsonRoot(extractAndParseJson(raw), {
+      arrayKey: args.rootArrayKey,
+      expectRootArray: args.expectRootArray,
+    });
   } catch (error) {
     // Truncated output: try to salvage whatever object was emitted so far.
     if (args.lenient) {
@@ -438,29 +560,65 @@ export async function chatJson<T>(args: ChatArgs<T>): Promise<T> {
   // JSON modes (DeepSeek can return whitespace-only content for nested schemas).
   let activeJsonMode = args.jsonMode ?? false;
   let lastError: unknown;
-  let triedWithoutJsonMode = false;
+  let triedProviderFallback = false;
+  let triedReasoningFallback = false;
+  let forcedModel: string | undefined;
+
+  const run = (
+    callArgs: ChatArgs<T>,
+    jsonMode: boolean,
+    options: CallOnceOptions = {},
+  ) =>
+    callOnce(callArgs, jsonMode, [], {
+      ...(forcedModel ? { modelOverride: forcedModel } : {}),
+      ...options,
+    });
 
   for (let attempt = 0; attempt <= repairAttempts; attempt += 1) {
     try {
-      const result = await callOnce(args, activeJsonMode);
-      return result.parsed;
+      return (await run(args, activeJsonMode)).parsed;
     } catch (error) {
       lastError = error;
       if (error instanceof LlmNotConfiguredError) throw error;
 
-      // Some OpenAI-compatible providers reject `response_format`. If it was
-      // explicitly enabled, retry once without it before failing.
+      // Reasoning runway (content_length: 0, reasoning_length huge): don't
+      // parse the half-written draft — retry once with a non-thinking model.
+      if (
+        error instanceof LlmTruncatedError &&
+        error.reasoningRunaway &&
+        !triedReasoningFallback
+      ) {
+        triedReasoningFallback = true;
+        try {
+          const config = await resolveAiConfig();
+          if (isDeepSeekBaseUrl(config.baseUrl)) {
+            forcedModel = "deepseek-chat";
+            args = { ...args, temperature: 0.3, jsonMode: false };
+            activeJsonMode = false;
+            console.warn(
+              "[ai] reasoning exhausted the token budget; retrying with deepseek-chat (temperature 0.3)",
+            );
+            return (await run(args, false)).parsed;
+          }
+        } catch (retryError) {
+          lastError = retryError;
+          if (retryError instanceof LlmRequestError) throw retryError;
+        }
+      }
+
+      // Provider rejected optional params (response_format / thinking /
+      // reasoning_effort): retry once without them.
       if (error instanceof LlmRequestError) {
         if (
-          !triedWithoutJsonMode &&
-          activeJsonMode &&
+          !triedProviderFallback &&
           (error.status === 400 || error.status === 422)
         ) {
-          triedWithoutJsonMode = true;
+          triedProviderFallback = true;
           activeJsonMode = false;
           try {
-            const result = await callOnce(args, false);
-            return result.parsed;
+            return (
+              await run(args, false, { stripReasoningParams: true })
+            ).parsed;
           } catch (retryError) {
             lastError = retryError;
             if (retryError instanceof LlmRequestError) throw retryError;
@@ -485,7 +643,6 @@ export async function chatJson<T>(args: ChatArgs<T>): Promise<T> {
         }
         args = {
           ...args,
-          // Fast deterministic retry: low temperature, no JSON mode, no extras.
           ...(isJsonIssue ? { temperature: 0.3, jsonMode: false } : {}),
           system: `${args.system}\n\n${hint}（错误：${message}）`,
           user:

@@ -182,6 +182,8 @@ function AiSettingsDialog({
   const configured = Boolean(status?.configured);
   const suggestedModel = suggestedModelFor(baseUrl);
   const deepSeekPreset = isDeepSeekBaseUrl(baseUrl);
+  // DeepSeek reasoning models are auto-mapped server-side; surface that fact.
+  const reasoningModelName = /reasoner|flash|r1|thinking/i.test(model);
 
   function handleBaseUrlChange(value: string) {
     const previousSuggestion = suggestedModelFor(baseUrl);
@@ -390,9 +392,11 @@ function AiSettingsDialog({
               <Field
                 label="LLM_MODEL"
                 hint={
-                  deepSeekPreset
-                    ? `DeepSeek 推荐 ${suggestedModel}`
-                    : "文本生成"
+                  deepSeekPreset && reasoningModelName
+                    ? "推理模型会自动降级为 deepseek-chat，避免思考耗尽 token"
+                    : deepSeekPreset
+                      ? `DeepSeek 推荐 ${suggestedModel}`
+                      : "文本生成"
                 }
               >
                 <Input
