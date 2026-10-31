@@ -53,28 +53,48 @@ function classify(error: unknown): {
   return { status: 500, stage: "Unknown" };
 }
 
-export function aiErrorResponse(error: unknown) {
+export type AiErrorPayload = {
+  status: number;
+  body: {
+    error: string;
+    code: string;
+    stage: ErrorStage;
+    details?: unknown;
+  };
+};
+
+/**
+ * Plain-object error envelope, reused by regular JSON responses and by the
+ * streaming `/api/briefing` response (which cannot change HTTP status once the
+ * first heartbeat byte has been flushed).
+ */
+export function aiErrorPayload(error: unknown): AiErrorPayload {
   if (error instanceof ZodError) {
-    return NextResponse.json(
-      {
+    return {
+      status: 422,
+      body: {
         error: "数据结构校验失败",
         code: "VALIDATION_FAILED",
         stage: "Schema",
         details: error.flatten(),
       },
-      { status: 422 },
-    );
+    };
   }
   const info = aiErrorMessage(error);
   const { status, stage, code } = classify(error);
-  return NextResponse.json(
-    {
+  return {
+    status,
+    body: {
       error: info.message,
       code: code ?? info.code ?? "AI_UNKNOWN",
       stage,
     },
-    { status },
-  );
+  };
+}
+
+export function aiErrorResponse(error: unknown) {
+  const { status, body } = aiErrorPayload(error);
+  return NextResponse.json(body, { status });
 }
 
 export function aiSuccess<T>(data: T) {

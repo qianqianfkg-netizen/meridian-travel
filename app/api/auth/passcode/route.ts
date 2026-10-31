@@ -12,6 +12,7 @@ import { enforceRateLimit } from "@/lib/server/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const noStore = { "Cache-Control": "no-store" } as const;
 

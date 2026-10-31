@@ -10,13 +10,21 @@ import {
   searchWeb,
 } from "@/lib/server/llm";
 import {
-  COUNTRY_BRIEFING_SYSTEM,
-  countryBriefingUserPrompt,
+  COUNTRY_BRIEFING_DEEPDIVE_SYSTEM,
+  COUNTRY_BRIEFING_META_SYSTEM,
+  countryBriefingDeepDiveUserPrompt,
+  countryBriefingMetaUserPrompt,
 } from "@/lib/server/ai-prompts";
 import { findArchiveBriefing } from "@/lib/briefings";
-import { AiCountryBriefingSchema } from "@/lib/server/briefing-schema";
+import {
+  AiBriefingMetaSchema,
+  AiDeepDiveEnvelopeSchema,
+  type AiBriefingDraft,
+} from "@/lib/server/briefing-schema";
 import {
   lenientBriefingDraft,
+  lenientBriefingMeta,
+  lenientDeepDiveEnvelope,
   sanitiseFinalBriefing,
 } from "@/lib/server/briefing-lenient";
 import {
@@ -63,6 +71,36 @@ function cachedResponse(
   };
 }
 
+/** Resolve with `fallback` if the promise takes longer than `ms`. */
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  fallback: T,
+): Promise<T> {
+  return new Promise<T>((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve(fallback);
+    }, ms);
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(fallback);
+      },
+    );
+  });
+}
+
 /**
  * The single server-side entry point for Module 2.
  *
@@ -99,8 +137,8 @@ export async function generateCountryBriefing(
   }
 
   try {
-    // Research and live FX are independent; running them together keeps the
-    // critical path short even when Tavily is configured.
+    // 1) Research (bounded to 3.5s by searchWeb's AbortSignal) and FX run
+    //    concurrently; both are strictly best-effort.
     const [research, fxTable] = await Promise.all([
       searchWeb(`${query} 最新 政治 经济 汇率 签证 社会 2026`, 5).catch(
         (error) => {
@@ -114,41 +152,58 @@ export async function generateCountryBriefing(
       }),
     ]);
 
-    const draft = await chatJson({
-      system: COUNTRY_BRIEFING_SYSTEM,
-      user: countryBriefingUserPrompt(
-        query,
-        researchToContext(research),
-        new Date().toISOString().slice(0, 10),
-      ),
-      schema: AiCountryBriefingSchema,
-      maxTokens: 8192,
-      temperature: 0.5,
-      timeoutMs: 55_000,
-      repairAttempts: 1,
-      // A single missing secondary field / short chapter must never discard
-      // an otherwise usable (paid-for) generation.
-      lenient: (value) => lenientBriefingDraft(value, query),
-    });
+    const researchContext = researchToContext(research);
+    const today = new Date().toISOString().slice(0, 10);
 
-    // Real hero photo + today's FX. Neither is allowed to fail the generation:
-    // the LLM estimate and local contour art are the fallbacks. The geography
-    // chapter deliberately uses a typographic dossier card, not a remote map.
-    // Enrichment (photos / FX) is strictly best-effort: a failed lookup must
-    // never turn a successful, already-paid-for generation into a 500.
-    const [image, calibration] = await Promise.all([
-      resolveCountryImage(draft.nameEn, draft.countryName).catch((error) => {
-        console.warn("[briefing] hero image lookup failed", error);
-        return null;
+    // 2) Split the dossier into two concurrent, tightly bounded LLM calls.
+    //    A single request had to emit every field serially (>60s on Vercel
+    //    Hobby); two parallel requests are gated by the slower one (~15–25s).
+    const [metaDraft, deepDiveDraft] = await Promise.all([
+      chatJson({
+        system: COUNTRY_BRIEFING_META_SYSTEM,
+        user: countryBriefingMetaUserPrompt(query, researchContext, today),
+        schema: AiBriefingMetaSchema,
+        maxTokens: 3000,
+        temperature: 0.5,
+        timeoutMs: 28_000,
+        repairAttempts: 0,
+        lenient: (value) => lenientBriefingMeta(value, query),
       }),
+      chatJson({
+        system: COUNTRY_BRIEFING_DEEPDIVE_SYSTEM,
+        user: countryBriefingDeepDiveUserPrompt(query, researchContext, today),
+        schema: AiDeepDiveEnvelopeSchema,
+        maxTokens: 3000,
+        temperature: 0.5,
+        timeoutMs: 28_000,
+        repairAttempts: 0,
+        lenient: lenientDeepDiveEnvelope,
+      }),
+    ]);
+
+    const draft: AiBriefingDraft = {
+      ...metaDraft,
+      deepDive: deepDiveDraft.deepDive,
+    };
+
+    // 3) Enrichment (hero/highlight photos + FX) is capped at 2.5s total so a
+    //    slow Wikimedia endpoint can never push the route to the 60s ceiling.
+    const [image, calibration] = await Promise.all([
+      withTimeout(
+        resolveCountryImage(draft.nameEn, draft.countryName).catch((error) => {
+          console.warn("[briefing] hero image lookup failed", error);
+          return null;
+        }),
+        2_500,
+        null,
+      ),
       Promise.resolve(calibrateRate(fxTable, draft.currencyCode)),
     ]);
     const resolvedHero =
       image && isUsableImageUrl(image.url) ? image.url : "";
     const calibratedRate = calibration?.rateToCny ?? draft.exchangeRateToCNY;
-    let highlights = draft.iconicHighlights;
-    try {
-      highlights = await Promise.all(
+    const highlights = await withTimeout(
+      Promise.all(
         draft.iconicHighlights.map(async (highlight) => {
           const found = await resolveCountryImage(
             highlight.nameEn ?? highlight.name,
@@ -163,10 +218,13 @@ export async function generateCountryBriefing(
             coordinates: highlight.coordinates,
           };
         }),
-      );
-    } catch (error) {
-      console.warn("[briefing] highlight image lookup failed", error);
-    }
+      ).catch((error) => {
+        console.warn("[briefing] highlight image lookup failed", error);
+        return draft.iconicHighlights;
+      }),
+      2_500,
+      draft.iconicHighlights,
+    );
     // If the hero search was rate-limited but a highlight photo resolved,
     // use that real country image instead of dropping to generic art.
     const imageUrl =
@@ -224,7 +282,7 @@ export async function generateCountryBriefing(
 
     const baseNotice = config.tavilyKey
       ? research.length
-        ? `已联网检索 ${research.length} 条资料，并由 ${config.model} 写成深度长文。`
+        ? `已联网检索 ${research.length} 条资料，并由 ${config.model} 并行写成深度长文。`
         : "已尝试联网检索但未返回结果，内容来自模型知识库；事实请以原始资料为准。"
       : "未配置 TAVILY_API_KEY，内容来自模型知识库；政策请以官方渠道为准。";
     const degradeNotice = degraded

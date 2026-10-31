@@ -307,18 +307,40 @@ function briefingFor(prompt) {
   };
 }
 
+/** Split-pipeline request A: everything except deepDive. */
+function briefingMetaFor(prompt) {
+  const { deepDive: _deepDive, ...meta } = briefingFor(prompt);
+  return meta;
+}
+
+/** Split-pipeline request B: only the four deep-dive chapters. */
+function briefingDeepDiveFor(prompt) {
+  return { deepDive: briefingFor(prompt).deepDive };
+}
+
 function pickContent(messages) {
   const system = (messages || []).find((m) => m.role === "system")?.content || "";
   if (system.includes("连接测试器")) return { ok: true, message: "mock engine connected" };
   if (system.includes("交通票据")) {
     return { type: "flight", code: "MU515", departurePlace: "上海浦东 PVG", arrivalPlace: "大阪关西 KIX", departureTime: "2026-11-12 09:05", arrivalTime: "2026-11-12 12:20", notes: "Seat 32A, Passenger SAMPLE PASSENGER, Confirmation MU7K2P", confidence: 0.96 };
   }
-  if (system.includes("deepDive") || system.includes("深度旅行学者")) {
+  if (system.includes("国家基础档案") || system.includes("风物志编辑")) {
     const user = (messages || [])
       .filter((m) => m.role === "user")
       .map((m) => (typeof m.content === "string" ? m.content : ""))
       .join(" ");
-    return briefingFor(user);
+    return briefingMetaFor(user);
+  }
+  if (
+    system.includes("deepDive") ||
+    system.includes("四章深度阅读") ||
+    system.includes("深度旅行学者")
+  ) {
+    const user = (messages || [])
+      .filter((m) => m.role === "user")
+      .map((m) => (typeof m.content === "string" ? m.content : ""))
+      .join(" ");
+    return briefingDeepDiveFor(user);
   }
   if (system.includes("风物志主编")) return profile();
   if (system.includes("景点原子化引擎")) return { attractions: attractionAtoms };

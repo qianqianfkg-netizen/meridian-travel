@@ -46,3 +46,22 @@ export const AiCountryBriefingSchema = CountryBriefingSchema.omit({
 });
 
 export type AiBriefingDraft = z.infer<typeof AiCountryBriefingSchema>;
+
+/**
+ * Split generation contract (latency optimisation).
+ *
+ * The full dossier is produced by two concurrent LLM calls instead of one
+ * giant request:
+ *   A) metadata + landmarks + restaurants/toolbox  → `AiBriefingMetaSchema`
+ *   B) deep-dive four chapters                     → `AiDeepDiveEnvelopeSchema`
+ * They are merged server-side before the final `CountryBriefingSchema.parse`.
+ */
+export const AiBriefingMetaSchema = AiCountryBriefingSchema.omit({
+  deepDive: true,
+});
+export type AiBriefingMetaDraft = z.infer<typeof AiBriefingMetaSchema>;
+
+export const AiDeepDiveEnvelopeSchema = z.object({
+  deepDive: AiCountryBriefingSchema.shape.deepDive,
+});
+export type AiDeepDiveEnvelope = z.infer<typeof AiDeepDiveEnvelopeSchema>;

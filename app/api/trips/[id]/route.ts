@@ -5,6 +5,7 @@ import { deleteTrip, getTrip, upsertTrip } from "@/lib/server/trip-store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 type Params = { params: { id: string } };
 

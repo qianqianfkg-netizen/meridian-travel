@@ -1,6 +1,8 @@
 import {
   AiCountryBriefingSchema,
   type AiBriefingDraft,
+  type AiBriefingMetaDraft,
+  type AiDeepDiveEnvelope,
 } from "@/lib/server/briefing-schema";
 
 /**
@@ -292,6 +294,33 @@ function buildTaboos(value: unknown): string[] {
   return taboos;
 }
 
+/** Build the four padded chapters shared by both split requests. */
+function buildDeepDive(value: unknown): AiBriefingDraft["deepDive"] {
+  const raw = asRecord(value);
+  return {
+    geographyAndEndowment: padToMin(
+      pickText(raw.geographyAndEndowment, "", 8000),
+      180,
+      GEO_FALLBACK,
+    ),
+    currentStatus: padToMin(
+      pickText(raw.currentStatus, "", 8000),
+      120,
+      CURRENT_FALLBACK,
+    ),
+    historicalEvolution: padToMin(
+      pickText(raw.historicalEvolution, "", 8000),
+      120,
+      HISTORY_FALLBACK,
+    ),
+    futureOutlook: padToMin(
+      pickText(raw.futureOutlook, "", 8000),
+      80,
+      FUTURE_FALLBACK,
+    ),
+  };
+}
+
 /**
  * Coerce a partial / loosely-valid model object into the full briefing draft.
  * Missing secondary fields are filled with safe placeholders so a single
@@ -355,28 +384,7 @@ export function lenientBriefingDraft(
     practicalInfo: buildPracticalInfo(raw.practicalInfo),
     customsAndTaboos: buildTaboos(raw.customsAndTaboos),
     signatureFoods: buildFoods(raw.signatureFoods),
-    deepDive: {
-      geographyAndEndowment: padToMin(
-        pickText(deepDiveRaw.geographyAndEndowment, "", 8000),
-        180,
-        GEO_FALLBACK,
-      ),
-      currentStatus: padToMin(
-        pickText(deepDiveRaw.currentStatus, "", 8000),
-        120,
-        CURRENT_FALLBACK,
-      ),
-      historicalEvolution: padToMin(
-        pickText(deepDiveRaw.historicalEvolution, "", 8000),
-        120,
-        HISTORY_FALLBACK,
-      ),
-      futureOutlook: padToMin(
-        pickText(deepDiveRaw.futureOutlook, "", 8000),
-        80,
-        FUTURE_FALLBACK,
-      ),
-    },
+    deepDive: buildDeepDive(deepDiveRaw),
   };
 
   const parsed = AiCountryBriefingSchema.safeParse(candidate);
@@ -401,4 +409,40 @@ export function sanitiseFinalBriefing(
     next.signatureFoods = next.signatureFoods.slice(0, 12);
   }
   return next;
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Split-request lenient coercion (concurrent A/B pipeline)            */
+/* ------------------------------------------------------------------ */
+
+/** Lenient coercion for request A (metadata, no deep-dive). */
+export function lenientBriefingMeta(
+  value: unknown,
+  query: string,
+): AiBriefingMetaDraft | null {
+  const draft = lenientBriefingDraft(value, query);
+  if (!draft) return null;
+  const { deepDive: _deepDive, ...meta } = draft;
+  return meta;
+}
+
+/**
+ * Lenient coercion for request B. Accepts either `{ deepDive: {...} }` or a
+ * full briefing object (useful when the provider/model reuses one shape).
+ */
+export function lenientDeepDiveEnvelope(
+  value: unknown,
+): AiDeepDiveEnvelope | null {
+  const raw = asRecord(value);
+  const nested = asRecord(raw.deepDive);
+  const source = Object.keys(nested).length > 0 ? nested : raw;
+  const hasSignal = [
+    "geographyAndEndowment",
+    "currentStatus",
+    "historicalEvolution",
+    "futureOutlook",
+  ].some((key) => key in source);
+  if (!hasSignal) return null;
+  return { deepDive: buildDeepDive(source) };
 }

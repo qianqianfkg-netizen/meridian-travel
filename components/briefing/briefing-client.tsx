@@ -238,7 +238,12 @@ export function BriefingClient({ initialCode }: { initialCode?: string }) {
       try {
         response = await fetch("/api/briefing", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            // Opt into the heartbeat + final-JSON streaming response so the
+            // gateway never sees a silent connection for 20+ seconds.
+            "x-meridian-stream": "1",
+          },
           body: JSON.stringify({ countryName: query, forceRefresh }),
           signal: controller.signal,
         });
@@ -261,11 +266,24 @@ export function BriefingClient({ initialCode }: { initialCode?: string }) {
       }
 
       const text = await response.text().catch(() => "");
+      const trimmed = text.trim();
       let raw: unknown = null;
-      try {
-        raw = text ? JSON.parse(text) : null;
-      } catch {
-        raw = null;
+      if (trimmed) {
+        try {
+          raw = JSON.parse(trimmed);
+        } catch {
+          // Streaming responses prefix the payload with heartbeat newlines;
+          // as a belt-and-braces fallback extract the outermost JSON object.
+          const start = trimmed.indexOf("{");
+          const end = trimmed.lastIndexOf("}");
+          if (start !== -1 && end > start) {
+            try {
+              raw = JSON.parse(trimmed.slice(start, end + 1));
+            } catch {
+              raw = null;
+            }
+          }
+        }
       }
       if (!response.ok) {
         const record =
@@ -292,6 +310,27 @@ export function BriefingClient({ initialCode }: { initialCode?: string }) {
         throw new Error(
           `[JSON Parse] 服务端返回了非 JSON 响应（HTTP ${response.status}），请查看 Vercel 函数日志。`,
         );
+      }
+      // Streaming responses always carry HTTP 200; generation failures are
+      // encoded in the final JSON payload instead of the status code.
+      if (
+        typeof raw === "object" &&
+        !Array.isArray(raw) &&
+        "error" in (raw as Record<string, unknown>)
+      ) {
+        const record = raw as Record<string, unknown>;
+        const httpStatus = record.httpStatus ?? response.status;
+        const code = record.code ? String(record.code) : "";
+        const stage = record.stage ? String(record.stage) : "";
+        const detail = String(record.error ?? "生成失败");
+        const prefix = [
+          `[HTTP ${httpStatus}]`,
+          code ? `[${code}]` : "",
+          stage ? `· ${stage}` : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+        throw new Error(`${prefix} ${detail}`);
       }
       // Let the progress copy breathe for a beat on cache/archive hits.
       await wait(Math.max(0, 420 - (Date.now() - started)));
