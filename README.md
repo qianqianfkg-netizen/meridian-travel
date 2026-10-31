@@ -34,7 +34,7 @@ pnpm start
    - `anon public` → `NEXT_PUBLIC_SUPABASE_ANON_KEY`（本版本客户端不直连，保留备用）
    - `service_role` → `SUPABASE_SERVICE_ROLE_KEY`（**只在服务端使用，绝不能提交到仓库**）
 
-> 不建 Supabase 也能跑：应用会自动回退到 `.data/trips.json` / `.data/briefings.json` / `.data/atoms.json`。缺点是 Vercel 实例重启后本地文件不持久，所以公网部署建议开启 Supabase。
+> 不建 Supabase 也能跑：应用会自动回退到 `.data/trips.json` / `.data/briefings.json` / `.data/atoms.json`。在 Vercel 等 Serverless 环境，部署目录 `/var/task` 只读，服务端会自动把 `.data` 迁到 `/tmp/.data`（实例级、冷启动会重置）；浏览器里的 AI BYOK 配置通过请求头自动回传，因此 AI Key 不受冷启动影响。行程与缓存要跨实例持久化，仍建议开启 Supabase。
 
 ### 第 2 分钟 · Vercel 一键部署
 
@@ -127,7 +127,7 @@ APP_ACCESS_PASSCODE=
 API_RATE_LIMIT_PER_MIN=20
 ```
 
-也可以点击顶栏右侧的 **AI 状态灯**，在弹窗里直接填写 `Base URL / API Key / Model / Vision Model / Tavily Key`，点「保存并测试」立即验证。运行时配置写入本机 `.data/ai-runtime.json`（权限 `0600`，不会返回给前端，`/api/ai/status` 只返回掩码）；删除该文件或点「清除本机配置」即可恢复环境变量。
+也可以点击顶栏右侧的 **AI 状态灯**，在弹窗里直接填写 `Base URL / API Key / Model / Vision Model / Tavily Key`，点「保存并测试」立即验证。这份 **BYOK 配置会存进浏览器 localStorage**，并通过 `x-meridian-ai-*` 请求头随每次 AI 调用透传；服务端同时缓存到可写数据目录的 `ai-runtime.json`（本地 `<cwd>/.data`，Vercel 等 Serverless 为 `/tmp/.data`，权限 `0600`）。解析优先级为 **请求头 > 服务端缓存 > 环境变量**，所以 Vercel 冷启动不会丢配置；点「清除本机配置」会同时清空浏览器与服务端缓存并回退环境变量。填入 DeepSeek 端点（`api.deepseek.com`）时，模型默认推荐 `deepseek-chat`。
 
 ### 三种运行状态
 

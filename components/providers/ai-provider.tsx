@@ -26,6 +26,19 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import {
+  isDeepSeekBaseUrl,
+  isDefaultModelPreset,
+  maskSecret,
+  providerHostFor,
+  suggestedModelFor,
+} from "@/lib/ai-runtime";
+import {
+  clearClientAiRuntime,
+  installAiRuntimeFetch,
+  readClientAiRuntime,
+  saveClientAiRuntime,
+} from "@/lib/ai-runtime-client";
 
 type AiContextValue = {
   status: AiEngineStatus | null;
@@ -53,9 +66,41 @@ const emptyStatus: AiEngineStatus = {
 };
 
 function sourceLabel(source: AiEngineStatus["source"]) {
-  if (source === "runtime") return "本机弹窗配置";
+  if (source === "runtime") return "浏览器弹窗配置";
   if (source === "env") return "环境变量";
   return "未配置";
+}
+
+/**
+ * The server status already takes request headers into account, but on a
+ * cold serverless instance the very first `/api/ai/status` call may land
+ * before the fetch wrapper is installed. Merge the browser-side BYOK config
+ * into the status so the UI never regresses to "演示模式" while a key exists.
+ */
+function mergeStatusWithClient(
+  server: AiEngineStatus | null,
+): AiEngineStatus | null {
+  const runtime = readClientAiRuntime();
+  if (!server || !runtime) return server;
+
+  const apiKey = runtime.apiKey?.trim();
+  const baseUrl = runtime.baseUrl?.trim() || server.baseUrl;
+  const model = runtime.model?.trim() || server.model;
+  const visionModel = runtime.visionModel?.trim() || server.visionModel;
+  const tavilyKey = runtime.tavilyKey?.trim();
+
+  return {
+    ...server,
+    configured: Boolean(apiKey) || server.configured,
+    vision: Boolean(apiKey && visionModel) || server.vision,
+    tavily: Boolean(tavilyKey) || server.tavily,
+    source: apiKey ? "runtime" : server.source,
+    baseUrl,
+    model,
+    visionModel,
+    keyHint: maskSecret(apiKey) ?? server.keyHint,
+    provider: providerHostFor(baseUrl) ?? server.provider,
+  };
 }
 
 export function AiProvider({ children }: { children: React.ReactNode }) {
@@ -63,13 +108,18 @@ export function AiProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = React.useState(true);
   const [open, setOpen] = React.useState(false);
 
+  // Install the BYOK header forwarder before the first status request so a
+  // cold serverless instance sees the browser config immediately.
+  React.useEffect(() => installAiRuntimeFetch(), []);
+
   const refresh = React.useCallback(async () => {
     try {
       const response = await fetch("/api/ai/status", { cache: "no-store" });
       if (!response.ok) throw new Error("status request failed");
-      setStatus((await response.json()) as AiEngineStatus);
+      const server = (await response.json()) as AiEngineStatus;
+      setStatus(mergeStatusWithClient(server));
     } catch {
-      setStatus(emptyStatus);
+      setStatus(mergeStatusWithClient(emptyStatus));
     } finally {
       setLoading(false);
     }
@@ -130,17 +180,36 @@ function AiSettingsDialog({
   }, [open, status]);
 
   const configured = Boolean(status?.configured);
+  const suggestedModel = suggestedModelFor(baseUrl);
+  const deepSeekPreset = isDeepSeekBaseUrl(baseUrl);
+
+  function handleBaseUrlChange(value: string) {
+    const previousSuggestion = suggestedModelFor(baseUrl);
+    const nextSuggestion = suggestedModelFor(value);
+    setBaseUrl(value);
+    setModel((current) => {
+      const trimmed = current.trim();
+      if (!trimmed) return nextSuggestion;
+      if (isDefaultModelPreset(trimmed) && trimmed === previousSuggestion) {
+        return nextSuggestion;
+      }
+      return current;
+    });
+  }
 
   async function persist(): Promise<AiEngineStatus | null> {
+    const persistedBaseUrl = baseUrl.trim();
+    const persistedModel = model.trim() || suggestedModelFor(persistedBaseUrl);
+    const persistedVision = visionModel.trim();
     const response = await fetch("/api/ai/config", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        baseUrl: baseUrl || undefined,
-        model: model || undefined,
-        visionModel: visionModel || undefined,
-        apiKey: apiKey || undefined,
-        tavilyKey: tavilyKey || undefined,
+        baseUrl: persistedBaseUrl || undefined,
+        model: persistedModel || undefined,
+        visionModel: persistedVision || undefined,
+        apiKey: apiKey.trim() || undefined,
+        tavilyKey: tavilyKey.trim() || undefined,
       }),
     });
     const data = (await response.json()) as
@@ -151,8 +220,18 @@ function AiSettingsDialog({
         "error" in data ? data.error ?? "保存失败" : "保存失败",
       );
     }
+    const saved = data as AiEngineStatus;
+    // Keep the BYOK config in the browser so it survives serverless cold
+    // starts; the fetch wrapper forwards it on every AI request.
+    saveClientAiRuntime({
+      baseUrl: saved.baseUrl ?? persistedBaseUrl,
+      model: saved.model ?? persistedModel,
+      visionModel: saved.visionModel ?? persistedVision,
+      apiKey: apiKey.trim() || undefined,
+      tavilyKey: tavilyKey.trim() || undefined,
+    });
     await refresh();
-    return data as AiEngineStatus;
+    return saved;
   }
 
   async function saveAndTest() {
@@ -205,10 +284,11 @@ function AiSettingsDialog({
   async function clearRuntime() {
     setSaving(true);
     try {
+      clearClientAiRuntime();
       await fetch("/api/ai/config", { method: "DELETE" });
       await refresh();
       toast.success("已清除本机运行时配置", {
-        description: "如果环境变量中仍有 Key，会继续使用环境变量。",
+        description: "浏览器缓存与服务端 /tmp 缓存均已清空；环境变量仍然有效。",
       });
       setTestResult(null);
     } catch {
@@ -272,16 +352,30 @@ function AiSettingsDialog({
           </div>
 
           <div className="grid gap-3.5">
-            <Field label="LLM_BASE_URL" hint="例如 https://api.openai.com/v1 或 https://api.deepseek.com">
+            <Field
+              label="LLM_BASE_URL"
+              hint={
+                deepSeekPreset
+                  ? "已识别 DeepSeek 端点"
+                  : "例如 https://api.openai.com/v1 或 https://api.deepseek.com"
+              }
+            >
               <Input
                 value={baseUrl}
-                onChange={(event) => setBaseUrl(event.target.value)}
+                onChange={(event) => handleBaseUrlChange(event.target.value)}
                 aria-label="LLM Base URL"
                 placeholder="https://api.openai.com/v1"
                 className="h-9 font-mono text-[11px]"
               />
             </Field>
-            <Field label="LLM_API_KEY" hint={configured ? `当前：${status?.keyHint ?? "已配置"} · 留空则保持不变` : "Key 只写入本机 .data/ai-runtime.json，不会返回浏览器"}>
+            <Field
+              label="LLM_API_KEY"
+              hint={
+                configured
+                  ? `当前：${status?.keyHint ?? "已配置"} · 留空则保持不变`
+                  : "保存在浏览器 localStorage，随请求 Header 透传（BYOK）"
+              }
+            >
               <Input
                 type="password"
                 value={apiKey}
@@ -293,21 +387,28 @@ function AiSettingsDialog({
               />
             </Field>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Field label="LLM_MODEL" hint="文本生成">
+              <Field
+                label="LLM_MODEL"
+                hint={
+                  deepSeekPreset
+                    ? `DeepSeek 推荐 ${suggestedModel}`
+                    : "文本生成"
+                }
+              >
                 <Input
                   value={model}
                   onChange={(event) => setModel(event.target.value)}
                   aria-label="LLM Model"
-                  placeholder="gpt-4o-mini"
+                  placeholder={suggestedModel}
                   className="h-9 font-mono text-[11px]"
                 />
               </Field>
-              <Field label="LLM_VISION_MODEL" hint="票据 Vision">
+              <Field label="LLM_VISION_MODEL" hint="票据 Vision · 留空跟随文本模型">
                 <Input
                   value={visionModel}
                   onChange={(event) => setVisionModel(event.target.value)}
                   aria-label="LLM Vision Model"
-                  placeholder="gpt-4o-mini"
+                  placeholder={suggestedModel}
                   className="h-9 font-mono text-[11px]"
                 />
               </Field>
@@ -351,8 +452,9 @@ function AiSettingsDialog({
           <div className="flex items-start gap-2 rounded-lg border border-border/60 bg-muted/20 px-3 py-2">
             <Shield className="mt-0.5 h-3 w-3 shrink-0 text-muted-foreground" />
             <p className="text-[9px] leading-relaxed text-muted-foreground">
-              本地优先：API Key 只保存在当前机器的服务端文件中，前端只拿到掩码。
-              使用环境变量部署时，弹窗配置会覆盖环境变量；点击「清除本机配置」可恢复使用 env。
+              本地优先（BYOK）：API Key 只保存在当前浏览器的 localStorage，并随同源请求 Header
+              透传给服务端，前后端都只回传掩码。Vercel 等 Serverless 环境服务端仅缓存到
+              /tmp/.data，冷启动不会丢失浏览器里的配置；「清除本机配置」会同时清空两端缓存并回退环境变量。
             </p>
           </div>
         </div>

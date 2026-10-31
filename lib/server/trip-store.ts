@@ -1,10 +1,12 @@
-import { promises as fs } from "node:fs";
-import path from "node:path";
 import { TripSchema, type Trip } from "@/types/schema";
 import { seedTrips } from "@/lib/seed";
+import {
+  ensureDataDir,
+  readDataFile,
+  writeDataFileAtomic,
+} from "@/lib/server/data-dir";
 
-const DATA_DIR = path.join(process.cwd(), ".data");
-const TRIPS_FILE = path.join(DATA_DIR, "trips.json");
+const TRIPS_FILE = "trips.json";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_KEY =
@@ -44,29 +46,28 @@ function serialise<T>(task: () => Promise<T>): Promise<T> {
 }
 
 async function ensureFile(): Promise<Trip[]> {
-  await fs.mkdir(DATA_DIR, { recursive: true });
-  try {
-    const raw = await fs.readFile(TRIPS_FILE, "utf8");
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) throw new Error("Invalid trips file");
-    const trips = parsed
-      .map((entry) => TripSchema.safeParse(entry))
-      .filter((entry) => entry.success)
-      .map((entry) => entry.data);
-    if (trips.length === 0) throw new Error("No valid trips");
-    return trips;
-  } catch {
-    const trips = seedTrips();
-    await fs.writeFile(TRIPS_FILE, JSON.stringify(trips, null, 2), "utf8");
-    return trips;
+  await ensureDataDir();
+  const raw = await readDataFile(TRIPS_FILE);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (!Array.isArray(parsed)) throw new Error("Invalid trips file");
+      const trips = parsed
+        .map((entry) => TripSchema.safeParse(entry))
+        .filter((entry) => entry.success)
+        .map((entry) => entry.data);
+      if (trips.length > 0) return trips;
+    } catch {
+      /* fall through and re-seed */
+    }
   }
+  const trips = seedTrips();
+  await writeDataFileAtomic(TRIPS_FILE, JSON.stringify(trips, null, 2));
+  return trips;
 }
 
 async function writeFile(trips: Trip[]) {
-  await fs.mkdir(DATA_DIR, { recursive: true });
-  const temp = `${TRIPS_FILE}.${process.pid}.tmp`;
-  await fs.writeFile(temp, JSON.stringify(trips, null, 2), "utf8");
-  await fs.rename(temp, TRIPS_FILE);
+  await writeDataFileAtomic(TRIPS_FILE, JSON.stringify(trips, null, 2));
 }
 
 function supabaseHeaders() {

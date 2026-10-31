@@ -1,10 +1,13 @@
-import { promises as fs } from "node:fs";
-import path from "node:path";
 import {
   DestinationAtomSchema,
   type DestinationAtom,
 } from "@/types/atom";
 import { normaliseKey } from "@/lib/atoms/atom-utils";
+import {
+  dataFilePath,
+  readDataFile,
+  writeDataFileAtomic,
+} from "@/lib/server/data-dir";
 
 /**
  * Two-level atom cache.
@@ -17,8 +20,7 @@ import { normaliseKey } from "@/lib/atoms/atom-utils";
  * Cache hits are zero-token. `forceRefresh` skips both layers.
  */
 
-const DATA_DIR = path.join(process.cwd(), ".data");
-const CACHE_FILE = path.join(DATA_DIR, "atoms.json");
+const CACHE_FILE = "atoms.json";
 const CACHE_VERSION = 1;
 const MAX_ENTRIES = 240;
 
@@ -73,8 +75,9 @@ function matchesKind(atom: DestinationAtom, kind: AtomCacheKind) {
 }
 
 async function readFileCache(): Promise<CacheFile> {
+  const raw = await readDataFile(CACHE_FILE);
+  if (!raw) return { version: CACHE_VERSION, entries: {} };
   try {
-    const raw = await fs.readFile(CACHE_FILE, "utf8");
     const parsed = JSON.parse(raw) as Partial<CacheFile>;
     if (!parsed || typeof parsed !== "object" || !parsed.entries) {
       return { version: CACHE_VERSION, entries: {} };
@@ -97,13 +100,7 @@ function serialise<T>(task: () => Promise<T>): Promise<T> {
 }
 
 async function writeFileCache(file: CacheFile) {
-  await fs.mkdir(DATA_DIR, { recursive: true, mode: 0o700 });
-  const temp = `${CACHE_FILE}.${process.pid}.${Date.now()}.tmp`;
-  await fs.writeFile(temp, JSON.stringify(file, null, 2), {
-    encoding: "utf8",
-    mode: 0o600,
-  });
-  await fs.rename(temp, CACHE_FILE);
+  await writeDataFileAtomic(CACHE_FILE, JSON.stringify(file, null, 2));
 }
 
 function supabaseHeaders() {
@@ -247,5 +244,5 @@ export async function writeAtomsCache(
 }
 
 export function atomsCacheFile() {
-  return CACHE_FILE;
+  return dataFilePath(CACHE_FILE);
 }
