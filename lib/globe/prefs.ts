@@ -7,6 +7,7 @@ import { GLOBE_STORAGE_PREFIX } from "@/lib/globe/globe-storage";
  */
 
 const PLACE_LANGUAGE_KEY = `${GLOBE_STORAGE_PREFIX}:pref:place-language`;
+const OFFSET_KEY = `${GLOBE_STORAGE_PREFIX}:pref:clock-offset`;
 
 export type PlaceLanguage = "en" | "zh-CN";
 
@@ -24,5 +25,23 @@ export async function savePlaceLanguage(language: PlaceLanguage): Promise<void> 
     await set(PLACE_LANGUAGE_KEY, language);
   } catch {
     /* storage may be unavailable in private mode */
+  }
+}
+
+export async function loadClockOffset(): Promise<number> {
+  try {
+    const value = await get<unknown>(OFFSET_KEY);
+    const number = Number(value);
+    return Number.isFinite(number) && Math.abs(number) <= 12 ? number : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export async function saveClockOffset(hours: number): Promise<void> {
+  try {
+    await set(OFFSET_KEY, hours);
+  } catch {
+    /* ignore */
   }
 }

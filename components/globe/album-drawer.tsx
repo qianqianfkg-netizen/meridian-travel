@@ -24,6 +24,7 @@ type Props = {
   onClose: () => void;
   resolveThumb: (photo: PhotoRecord) => string | undefined;
   onPhotoOpen: (photo: PhotoRecord, ordered: PhotoRecord[]) => void;
+  onRename?: (bucket: AlbumBucket) => void;
 };
 
 type SortDirection = "asc" | "desc";
@@ -37,6 +38,7 @@ export function AlbumDrawer({
   onClose,
   resolveThumb,
   onPhotoOpen,
+  onRename,
 }: Props) {
   const [sort, setSort] = React.useState<SortDirection>("asc");
   const [activePlace, setActivePlace] = React.useState<string>("全部");
@@ -101,25 +103,36 @@ export function AlbumDrawer({
         <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-3 p-5">
           <div className="min-w-0">
             <p className="font-mono text-[8px] uppercase tracking-[0.18em] text-[#ef9b83]">
-              {bucket.country} · {bucket.city} · {bucket.district}
+              {bucket.country} · {bucket.city}
             </p>
             <h2 className="mt-1 truncate text-[23px] font-semibold leading-tight tracking-[-0.03em] text-white/95">
-              {bucket.district}
+              {bucket.city}
             </h2>
             <p className="mt-1 font-mono text-[8px] uppercase tracking-[0.1em] text-white/40">
-              {bucket.district && bucket.district !== bucket.city
-                ? `${bucket.city} · ${bucket.district}`
-                : bucket.city}
+              {bucket.sublabel}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-white/15 bg-black/25 text-white/60 backdrop-blur transition-colors hover:bg-white/10 hover:text-white"
-            aria-label="关闭相册抽屉"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onRename ? (
+              <button
+                type="button"
+                onClick={() => onRename(bucket)}
+                data-testid="bucket-rename"
+                className="rounded-full border border-white/15 bg-black/25 px-2 py-1 font-mono text-[7.5px] text-white/60 backdrop-blur transition-colors hover:bg-white/10 hover:text-white"
+                aria-label="修改城市名称"
+              >
+                改名
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={onClose}
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-white/15 bg-black/25 text-white/60 backdrop-blur transition-colors hover:bg-white/10 hover:text-white"
+              aria-label="关闭相册抽屉"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -251,7 +264,11 @@ export function AlbumDrawer({
               </span>
               {photo.placement ? (
                 <span className="absolute left-2 top-2 rounded-full border border-[#e8b478]/30 bg-black/45 px-1.5 py-0.5 font-mono text-[6.5px] tracking-[0.04em] text-[#e8b478] backdrop-blur">
-                  {photo.placement === "auto-day" ? "同日自动落位" : "手动落位"}
+                  {photo.placement === "auto-day"
+                    ? "时间簇自动"
+                    : photo.placement === "time-cluster"
+                      ? "批量指定"
+                      : "手动落位"}
                 </span>
               ) : null}
             </button>

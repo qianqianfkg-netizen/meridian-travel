@@ -177,8 +177,10 @@ export function PhotoLightbox({
               >
                 <MapPin className="h-2.5 w-2.5" />
                 {photo.placement === "auto-day"
-                  ? "已按同日行程自动落位"
-                  : "手动指定地点落位"}
+                  ? "同日时间簇自动落位"
+                  : photo.placement === "time-cluster"
+                    ? "按时间簇批量指定城市"
+                    : "手动指定地点落位"}
               </span>
             ) : null}
           </div>

@@ -627,7 +627,7 @@ export const PhotoRecordSchema = z.object({
     .enum(["dictionary", "online", "offline", "cache", "demo", "none"])
     .optional(),
   /** How a GPS-less camera photo got coordinates (day-borrow / manual pick). */
-  placement: z.enum(["auto-day", "manual"]).optional(),
+  placement: z.enum(["auto-day", "manual", "time-cluster"]).optional(),
   /** `demo` photos live only in memory; local photos come from IndexedDB. */
   source: z.enum(["local", "demo"]).optional(),
   demo: z.boolean().default(false),

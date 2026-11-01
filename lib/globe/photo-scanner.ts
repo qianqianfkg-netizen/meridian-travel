@@ -1,5 +1,5 @@
-import exifr from "exifr";
 import type { PhotoRecord } from "@/types/schema";
+import { extractPhotoMeta } from "@/lib/globe/exif";
 import type { ScanStats } from "@/types/globe";
 
 /** Extensions we accept from folders / drag-drop. */
@@ -522,62 +522,21 @@ type HeaderResult =
   | { kind: "no-gps"; value: PendingMeta }
   | { kind: "failed"; file: string; reason: ImportFailureReason };
 
-async function parseExifSlice(
-  blob: Blob,
-): Promise<Record<string, unknown> | undefined> {
-  try {
-    return (await exifr.parse(blob, {
-      gps: true,
-      xmp: true,
-      tiff: true,
-      exif: true,
-      interop: true,
-      translateValues: true,
-      reviveValues: true,
-      // Tokenise our own bounded slice in one go; exifr's chunked Blob reader
-      // stops at the first 64 KB and misses EXIF blocks placed after padding.
-      chunked: false,
-      pick: [...EXIF_PICK],
-    } as unknown as Parameters<typeof exifr.parse>[1])) as
-      | Record<string, unknown>
-      | undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-async function readHeaderMeta(
+async function analyzeHeader(
   file: File,
-): Promise<Record<string, unknown> | undefined> {
-  // First pass: 64 KB EXIF APP1 block. Cameras write GPS/time here.
-  const header = await parseExifSlice(file.slice(0, HEADER_SCAN_BYTES));
-  if (header && coordinatesFromMeta(header)) return header;
-  // Second pass: some Sony/Canon/Nikon bodies and Lightroom XMP exports place
-  // GPS later in the file. 512 KB is still cheap compared with a full decode.
-  const larger = await parseExifSlice(file.slice(0, 512 * 1024));
-  return larger ?? header;
-}
-
-async function analyzeHeader(file: File): Promise<HeaderResult> {
+  offsetHours = 0,
+): Promise<HeaderResult> {
   if (file.size > MAX_FILE_BYTES) {
     return { kind: "failed", file: file.name, reason: "too-large" };
   }
-  const meta = await readHeaderMeta(file);
-  const takenAt =
-    formatExifDate(meta?.DateTimeOriginal) ??
-    formatExifDate(meta?.CreateDate) ??
-    (file.lastModified ? localIsoString(new Date(file.lastModified)) : undefined);
-  const make = typeof meta?.Make === "string" ? meta.Make.trim() : "";
-  const model = typeof meta?.Model === "string" ? meta.Model.trim() : "";
-  const camera = [make, model].filter(Boolean).join(" ") || undefined;
-  const width = Number(meta?.ExifImageWidth ?? meta?.ImageWidth ?? 0) || undefined;
-  const height = Number(meta?.ExifImageHeight ?? meta?.ImageHeight ?? 0) || undefined;
+  const meta = await extractPhotoMeta(file, {
+    timestampOffsetHours: offsetHours,
+  });
   const fingerprint = photoFingerprint(file);
 
-  const coords = coordinatesFromMeta(meta);
-  if (!coords) {
-    // Camera bodies often have no GPS at all — keep them for day-borrowing or
-    // manual placement instead of silently dropping them.
+  if (!meta.gps) {
+    // Camera bodies often have no GPS at all — keep them for time-cluster
+    // placement instead of silently dropping them.
     return {
       kind: "no-gps",
       value: {
@@ -586,10 +545,10 @@ async function analyzeHeader(file: File): Promise<HeaderResult> {
         fileSize: file.size,
         lastModified: file.lastModified,
         fingerprint,
-        takenAt,
-        camera,
-        width,
-        height,
+        takenAt: meta.takenAt,
+        camera: meta.camera,
+        width: meta.width,
+        height: meta.height,
         place: placeHintFromFileName(file.name),
       },
     };
@@ -598,63 +557,15 @@ async function analyzeHeader(file: File): Promise<HeaderResult> {
     kind: "located",
     value: {
       file,
-      lat: coords.lat,
-      lng: coords.lng,
-      takenAt,
-      camera,
-      width,
-      height,
+      lat: meta.gps.lat,
+      lng: meta.gps.lng,
+      takenAt: meta.takenAt,
+      camera: meta.camera,
+      width: meta.width,
+      height: meta.height,
       fingerprint,
     },
   };
-}
-
-/**
- * Mechanism A — borrow coordinates from a GPS photo shot on the same day
- * (or within ±6 h). This is how a folder mixing phone + camera shots keeps the
- * camera frames on the globe.
- */
-function borrowDayCoordinates(
-  pending: PendingMeta[],
-  located: LocatedFile[],
-): { auto: LocatedFile[]; remaining: PendingMeta[] } {
-  const donorTimes = located
-    .filter((item) => item.takenAt)
-    .map((item) => ({ item, time: Date.parse(item.takenAt!) }))
-    .filter((entry) => Number.isFinite(entry.time));
-  const auto: LocatedFile[] = [];
-  const remaining: PendingMeta[] = [];
-  for (const item of pending) {
-    const time = item.takenAt ? Date.parse(item.takenAt) : NaN;
-    if (!Number.isFinite(time)) {
-      remaining.push(item);
-      continue;
-    }
-    let best: { item: LocatedFile; delta: number } | null = null;
-    for (const donor of donorTimes) {
-      const delta = Math.abs(donor.time - time);
-      const sameDay =
-        new Date(donor.time).toDateString() === new Date(time).toDateString();
-      if (!sameDay && delta > 6 * 3600_000) continue;
-      if (!best || delta < best.delta) best = { item: donor.item, delta };
-    }
-    if (!best) {
-      remaining.push(item);
-      continue;
-    }
-    auto.push({
-      file: item.file,
-      lat: best.item.lat,
-      lng: best.item.lng,
-      takenAt: item.takenAt,
-      camera: item.camera,
-      width: item.width,
-      height: item.height,
-      fingerprint: item.fingerprint,
-      placement: "auto-day",
-    });
-  }
-  return { auto, remaining };
 }
 
 /* ------------------------------------------------------------------ */
@@ -700,9 +611,12 @@ export async function scanPhotoFiles(
     concurrency?: number;
     onProgress?: (progress: ScanProgress) => void;
     signal?: AbortSignal;
+    /** Optional camera clock correction in hours (±N). */
+    timestampOffsetHours?: number;
   } = {},
 ): Promise<ScanResult> {
   const { onProgress, signal } = options;
+  const timestampOffsetHours = options.timestampOffsetHours ?? 0;
   const thumbnailConcurrency = Math.max(
     1,
     Math.min(options.concurrency ?? THUMBNAIL_CONCURRENCY, THUMBNAIL_CONCURRENCY),
@@ -756,7 +670,9 @@ export async function scanPhotoFiles(
   for (let start = 0; start < candidates.length; start += HEADER_CONCURRENCY) {
     if (signal?.aborted) break;
     const batch = candidates.slice(start, start + HEADER_CONCURRENCY);
-    const results = await Promise.all(batch.map((file) => analyzeHeader(file)));
+    const results = await Promise.all(
+      batch.map((file) => analyzeHeader(file, timestampOffsetHours)),
+    );
     for (const result of results) {
       stats.scanned += 1;
       if (result.kind === "located") {
@@ -781,11 +697,9 @@ export async function scanPhotoFiles(
     // Keep the progress bar and 3D globe alive between header batches.
     await yieldToMainThread();
   }
-  // Mechanism A — camera frames without GPS inherit a same-day phone photo's
-  // coordinates; the rest stay pending for manual placement.
-  const borrowed = borrowDayCoordinates(pendingMeta, located);
-  located.push(...borrowed.auto);
-  const remainingPending = borrowed.remaining;
+  // GPS-less camera frames stay pending; the client's time-cluster planner
+  // absorbs them into city clusters (sandwich / ±4 h / manual time clusters).
+  const remainingPending = pendingMeta;
 
   candidates.length = 0;
 
@@ -874,6 +788,13 @@ export async function scanPhotoFiles(
     );
     await yieldToMainThread();
   }
+
+  const timeOf = (item: { takenAt?: string }) => {
+    const value = item.takenAt ? Date.parse(item.takenAt) : NaN;
+    return Number.isFinite(value) ? value : Number.POSITIVE_INFINITY;
+  };
+  photos.sort((a, b) => timeOf(a.photo) - timeOf(b.photo));
+  pending.sort((a, b) => timeOf(a) - timeOf(b));
 
   progress("done", headerTotal, headerTotal, "扫描完成");
   return {
