@@ -29,6 +29,8 @@ import {
   albumStats,
   buildAlbumBuckets,
   createClusterIndex,
+  setPlaceLanguage,
+  type PlaceLanguage,
 } from "@/lib/globe/city-clustering";
 import {
   demoPhotos,
@@ -54,6 +56,18 @@ import {
   putGlobePhoto,
   saveGlobeIndex,
 } from "@/lib/globe/globe-storage";
+import {
+  clearPendingPhotos,
+  loadPendingPhotos,
+  savePendingPhotos,
+  type PendingRecord,
+} from "@/lib/globe/pending-storage";
+import { forwardGeocode } from "@/lib/globe/place-search";
+import {
+  loadPlaceLanguage,
+  savePlaceLanguage,
+} from "@/lib/globe/prefs";
+import { PendingPhotosPanel } from "@/components/globe/pending-photos-panel";
 import { formatDateShort } from "@/lib/globe/format";
 import {
   AlbumDrawer,
@@ -138,6 +152,8 @@ declare global {
       storage: StorageCounts | null;
       demoCountries: number;
       demoDistricts: number;
+      pending: number;
+      placeLanguage: PlaceLanguage;
     };
     __GLOBE_MAP__?: GlobeMapHandle;
   }
@@ -242,6 +258,12 @@ export function GlobeClient() {
   const [clearing, setClearing] = React.useState(false);
   const [dragOver, setDragOver] = React.useState(false);
   const [storage, setStorage] = React.useState<StorageCounts | null>(null);
+  const [pending, setPending] = React.useState<PendingRecord[]>([]);
+  const [pendingUrls, setPendingUrls] = React.useState<Record<string, string>>(
+    {},
+  );
+  const [locatingPending, setLocatingPending] = React.useState(false);
+  const [placeLang, setPlaceLang] = React.useState<PlaceLanguage>("en");
   const dirInputRef = React.useRef<HTMLInputElement>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const dragDepth = React.useRef(0);
@@ -260,6 +282,42 @@ export function GlobeClient() {
     setStorage(counts);
     return counts;
   }, []);
+
+  const refreshPendingUrls = React.useCallback(
+    (items: PendingRecord[]) => {
+      setPendingUrls((current) => {
+        Object.values(current).forEach((url) => URL.revokeObjectURL(url));
+        const next: Record<string, string> = {};
+        for (const item of items) {
+          if (item.thumb) {
+            next[item.fingerprint] = URL.createObjectURL(item.thumb);
+          }
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
+  React.useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const stored = await loadPlaceLanguage();
+      if (!cancelled && stored) {
+        setPlaceLang(stored);
+        setPlaceLanguage(stored);
+      } else if (!cancelled) {
+        setPlaceLanguage("en");
+      }
+      const items = await loadPendingPhotos();
+      if (cancelled || !items.length) return;
+      setPending(items);
+      refreshPendingUrls(items);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshPendingUrls]);
 
   const handleMapReady = React.useCallback((handle: GlobeMapHandle) => {
     mapApi.current = handle;
@@ -324,6 +382,7 @@ export function GlobeClient() {
     let cancelled = false;
     const token = buildToken.current + 1;
     buildToken.current = token;
+    setPlaceLanguage(placeLang);
     if (!photos.length) {
       setBuckets([]);
       return;
@@ -355,7 +414,7 @@ export function GlobeClient() {
     return () => {
       cancelled = true;
     };
-  }, [photos, urls, isDemo]);
+  }, [photos, urls, isDemo, placeLang]);
 
   const clusterIndex = React.useMemo(
     () => createClusterIndex(buckets),
@@ -405,6 +464,8 @@ export function GlobeClient() {
       storage,
       demoCountries: DEMO_COUNTRY_COUNT,
       demoDistricts: DEMO_DISTRICT_COUNT,
+      pending: pending.length,
+      placeLanguage: placeLang,
     };
   }, [
     autoRotate,
@@ -418,6 +479,8 @@ export function GlobeClient() {
     storage,
     styleMode,
     view.zoom,
+    pending.length,
+    placeLang,
   ]);
 
   /* ---------------- drawer / lightbox ---------------- */
@@ -520,8 +583,29 @@ export function GlobeClient() {
       if (!result.photos.length) {
         setStats(result.stats);
         setLiveScan(null);
+        if (result.pending.length) {
+          const records: PendingRecord[] = result.pending.map((item) => ({
+            fingerprint: item.fingerprint,
+            fileName: item.fileName,
+            fileSize: item.fileSize,
+            lastModified: item.lastModified,
+            takenAt: item.takenAt,
+            camera: item.camera,
+            width: item.width,
+            height: item.height,
+            place: item.place,
+            thumb: item.thumb,
+          }));
+          setPending(records);
+          refreshPendingUrls(records);
+          await savePendingPhotos(records);
+          toast.message(`已保留 ${records.length} 张无 GPS 相机照片`, {
+            description: "在左下角「待落位相机照片」输入拍摄地即可一键落位。",
+          });
+          return;
+        }
         toast.error("没有照片含可读取的 GPS 信息", {
-          description: `已扫描 ${result.stats.scanned} 张，${result.stats.ignored} 张没有定位，${result.stats.failed} 张缩略图失败。`,
+          description: `已扫描 ${result.stats.scanned} 张，${result.stats.failed} 张解码失败。`,
         });
         return;
       }
@@ -676,6 +760,31 @@ export function GlobeClient() {
       setIsDemo(false);
       setDrawerBucket(null);
       setDrawerOpen(false);
+
+      // Persist any camera photos that are still waiting for a location.
+      if (result.pending.length) {
+        const incoming: PendingRecord[] = result.pending.map((item) => ({
+          fingerprint: item.fingerprint,
+          fileName: item.fileName,
+          fileSize: item.fileSize,
+          lastModified: item.lastModified,
+          takenAt: item.takenAt,
+          camera: item.camera,
+          width: item.width,
+          height: item.height,
+          place: item.place,
+          thumb: item.thumb,
+        }));
+        setPending((current) => {
+          const byId = new Map(current.map((item) => [item.fingerprint, item]));
+          for (const item of incoming) byId.set(item.fingerprint, item);
+          const mergedPending = [...byId.values()];
+          void savePendingPhotos(mergedPending);
+          refreshPendingUrls(mergedPending);
+          return mergedPending;
+        });
+      }
+
       await refreshStorage();
       mapApi.current?.reset();
       const hidden = result.stats.skipped;
@@ -686,7 +795,9 @@ export function GlobeClient() {
         {
           description: [
             updated ? `${updated} 张已更新` : "",
-            result.stats.ignored ? `${result.stats.ignored} 张无 GPS 已忽略` : "",
+            result.pending.length
+              ? `${result.pending.length} 张相机照片待落位（左下角可一键指定）`
+              : "",
             hidden ? `${hidden} 个隐藏/无关文件已跳过` : "",
             `${built.buckets.length} 个区域 · 缩略图已存入 IndexedDB`,
             previewResult.displays.size
@@ -714,6 +825,101 @@ export function GlobeClient() {
       setLiveScan(null);
       if (dirInputRef.current) dirInputRef.current.value = "";
       if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
+  function changePlaceLanguage(language: PlaceLanguage) {
+    if (language === placeLang) return;
+    setPlaceLang(language);
+    void savePlaceLanguage(language);
+    setPlaceLanguage(language);
+    // Force a re-resolve in the new language.
+    setPhotos((current) =>
+      current.map((photo) => ({
+        ...photo,
+        city: undefined,
+        district: undefined,
+        admin: undefined,
+        country: undefined,
+        countryCode: undefined,
+        geocodeSource: undefined,
+      })),
+    );
+  }
+
+  async function locatePending(query: string): Promise<boolean> {
+    if (!pending.length || locatingPending) return false;
+    setLocatingPending(true);
+    try {
+      const hit = await forwardGeocode(query, placeLang);
+      if (!hit) {
+        toast.error("没有找到这个地点", {
+          description: `请换一个更具体的城市 / 国家名：${query}`,
+        });
+        return false;
+      }
+      const records = pending;
+      const nextPhotos: PhotoRecord[] = records.map((item) => ({
+        id: item.fingerprint,
+        fingerprint: item.fingerprint,
+        fileName: item.fileName,
+        fileSize: item.fileSize,
+        lastModified: item.lastModified,
+        lat: hit.lat,
+        lng: hit.lng,
+        takenAt: item.takenAt,
+        camera: item.camera,
+        width: item.width,
+        height: item.height,
+        place: item.place,
+        city: hit.city,
+        country: hit.country,
+        geocodeSource: "cache",
+        source: "local",
+        demo: false,
+        placement: "manual",
+        thumbKey: `${item.fingerprint}:thumb`,
+        displayKey: `${item.fingerprint}:display`,
+      }));
+
+      const nextUrls: ObjectUrls = {};
+      for (let index = 0; index < records.length; index += 1) {
+        const item = records[index]!;
+        const photo = nextPhotos[index]!;
+        if (item.thumb) await putGlobePhoto(photo, item.thumb);
+        const url = pendingUrls[item.fingerprint];
+        if (url) nextUrls[photo.id] = { thumb: url, display: url };
+      }
+
+      const placedIds = new Set(records.map((item) => item.fingerprint));
+      const base = isDemo ? [] : photosRef.current;
+      const merged = [
+        ...base.filter(
+          (photo) => !placedIds.has(photo.fingerprint ?? photo.id),
+        ),
+        ...nextPhotos,
+      ];
+      await saveGlobeIndex(merged, stats ?? undefined);
+      await clearPendingPhotos();
+
+      addUrls(nextUrls);
+      setPending([]);
+      setPendingUrls({});
+      setPhotos(merged);
+      setIsDemo(false);
+      await refreshStorage();
+      mapApi.current?.reset();
+      toast.success(`已把 ${records.length} 张相机照片落到「${query}」`, {
+        description: "坐标与标记已写入 IndexedDB，地球会立即点亮。",
+      });
+      return true;
+    } catch (error) {
+      toast.error("落位失败", {
+        description: error instanceof Error ? error.message : "请稍后重试",
+      });
+      return false;
+    } finally {
+      setLocatingPending(false);
     }
   }
 
@@ -757,6 +963,12 @@ export function GlobeClient() {
     setClearing(true);
     try {
       await deleteGlobeFootprint();
+      await clearPendingPhotos();
+      setPending([]);
+      setPendingUrls((current) => {
+        Object.values(current).forEach((url) => URL.revokeObjectURL(url));
+        return {};
+      });
       resetUrls();
       setOriginals({});
       setPhotos(demoPhotos);
@@ -830,6 +1042,13 @@ export function GlobeClient() {
         onClusterActivate={handleClusterActivate}
         onViewChange={onViewChange}
         onReady={handleMapReady}
+      />
+
+      <PendingPhotosPanel
+        items={pending}
+        resolveThumb={(item) => pendingUrls[item.fingerprint]}
+        locating={locatingPending}
+        onLocate={locatePending}
       />
 
       {/* masthead */}
@@ -995,6 +1214,41 @@ export function GlobeClient() {
         </div>
 
         <div className="flex items-center gap-1.5">
+          <div
+            className="flex h-8 items-center rounded-lg border border-white/12 bg-[#08120f]/72 p-0.5 shadow-lg backdrop-blur-xl"
+            data-testid="globe-lang-toggle"
+          >
+            <button
+              type="button"
+              onClick={() => changePlaceLanguage("en")}
+              data-testid="globe-lang-en"
+              aria-pressed={placeLang === "en"}
+              className={cn(
+                "flex h-7 items-center rounded-md px-2 font-mono text-[8px] uppercase tracking-[0.08em] transition-colors",
+                placeLang === "en"
+                  ? "bg-white/12 text-white"
+                  : "text-white/40 hover:text-white/75",
+              )}
+              title="English place names"
+            >
+              EN
+            </button>
+            <button
+              type="button"
+              onClick={() => changePlaceLanguage("zh-CN")}
+              data-testid="globe-lang-zh"
+              aria-pressed={placeLang === "zh-CN"}
+              className={cn(
+                "flex h-7 items-center rounded-md px-2 font-mono text-[8px] transition-colors",
+                placeLang === "zh-CN"
+                  ? "bg-white/12 text-white"
+                  : "text-white/40 hover:text-white/75",
+              )}
+              title="简体中文地名"
+            >
+              中文
+            </button>
+          </div>
           <div className="flex h-8 items-center rounded-lg border border-white/12 bg-[#08120f]/72 p-0.5 shadow-lg backdrop-blur-xl">
             <button
               type="button"

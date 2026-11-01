@@ -22,6 +22,25 @@ export const SPATIAL_CELL_DEG = 0.12;
 const ONLINE_CONCURRENCY = 3;
 const GEOCODE_TIMEOUT_MS = 2_000;
 
+/**
+ * Reverse-geocoding label language. Defaults to English so cards read like a
+ * Monocle caption ("Sarajevo · Stari Grad", "Bosnia and Herzegovina"). The UI
+ * can switch to simplified Chinese; BigDataCloud is skipped in that mode
+ * because it mixes in Traditional/region-specific translations.
+ */
+export type PlaceLanguage = "en" | "zh-CN";
+let placeLanguage: PlaceLanguage = "en";
+
+export function setPlaceLanguage(language: PlaceLanguage): void {
+  if (language === placeLanguage) return;
+  placeLanguage = language;
+  onlineCache.clear();
+}
+
+export function getPlaceLanguage(): PlaceLanguage {
+  return placeLanguage;
+}
+
 export function photoPlace(photo: PhotoRecord): ResolvedPlace | null {
   const district = photo.district?.trim() || photo.admin?.trim();
   if (photo.city?.trim() && district && photo.country?.trim()) {
@@ -95,7 +114,7 @@ type OnlineCache = Map<string, ResolvedPlace | null>;
 const onlineCache: OnlineCache = new Map();
 
 function cacheKey(lat: number, lng: number) {
-  return `${lat.toFixed(3)},${lng.toFixed(3)}`;
+  return `${placeLanguage}:${lat.toFixed(3)},${lng.toFixed(3)}`;
 }
 
 function cleanText(value: unknown): string | undefined {
@@ -113,12 +132,13 @@ async function fetchJson(url: string): Promise<unknown> {
   return response.json();
 }
 
-/** Priority 2a — BigDataCloud free reverse geocoding (Chinese locality). */
+/** Priority 2a — BigDataCloud English reverse geocoding (skipped in zh mode). */
 async function bigDataCloud(lat: number, lng: number): Promise<ResolvedPlace | null> {
+  if (placeLanguage !== "en") return null;
   const data = (await fetchJson(
     `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat.toFixed(
       5,
-    )}&longitude=${lng.toFixed(5)}&localityLanguage=zh`,
+    )}&longitude=${lng.toFixed(5)}&localityLanguage=en`,
   )) as {
     city?: string;
     locality?: string;
@@ -152,12 +172,12 @@ async function bigDataCloud(lat: number, lng: number): Promise<ResolvedPlace | n
   };
 }
 
-/** Priority 2b — Nominatim fallback (2 s timeout, Chinese labels). */
+/** Priority 2b — Nominatim fallback in the active label language. */
 async function nominatim(lat: number, lng: number): Promise<ResolvedPlace | null> {
   const data = (await fetchJson(
     `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat.toFixed(
       5,
-    )}&lon=${lng.toFixed(5)}&zoom=14&addressdetails=1&accept-language=zh-CN`,
+    )}&lon=${lng.toFixed(5)}&zoom=14&addressdetails=1&accept-language=${placeLanguage}`,
   )) as { address?: Record<string, string> };
   const address = data.address ?? {};
   const city =
@@ -250,13 +270,19 @@ export type BuildAlbumsResult = {
 };
 
 function normalizedPlace(place: ResolvedPlace): ResolvedPlace {
-  return {
+  const normalized: ResolvedPlace = {
     country: place.country.trim() || "未知区域",
     countryCode: place.countryCode,
     city: place.city.trim() || "未知城市",
     district: place.district.trim() || "城区",
     source: place.source,
   };
+  // In Chinese mode we intentionally stop at city level: district-level
+  // machine translations like「旧格拉德」are exactly what we want to avoid.
+  if (placeLanguage === "zh-CN" && normalized.district !== normalized.city) {
+    normalized.district = normalized.city;
+  }
+  return normalized;
 }
 
 function placeKey(place: ResolvedPlace) {
@@ -293,7 +319,7 @@ export async function buildAlbumBuckets(
     for (const photo of cluster.photos) {
       const existing = photoPlace(photo);
       if (existing) {
-        resolvedById.set(photo.id, existing);
+        resolvedById.set(photo.id, normalizedPlace(existing));
         if (existing.source !== "online") dictionaryHits += 1;
       } else {
         unresolved.push(photo);

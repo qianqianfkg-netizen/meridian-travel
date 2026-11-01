@@ -107,7 +107,9 @@ export function AlbumDrawer({
               {bucket.district}
             </h2>
             <p className="mt-1 font-mono text-[8px] uppercase tracking-[0.1em] text-white/40">
-              {bucket.city} · {bucket.district}
+              {bucket.district && bucket.district !== bucket.city
+                ? `${bucket.city} · ${bucket.district}`
+                : bucket.city}
             </p>
           </div>
           <button
@@ -247,6 +249,11 @@ export function AlbumDrawer({
                     ? "DEMO"
                     : "LOCAL"}
               </span>
+              {photo.placement ? (
+                <span className="absolute left-2 top-2 rounded-full border border-[#e8b478]/30 bg-black/45 px-1.5 py-0.5 font-mono text-[6.5px] tracking-[0.04em] text-[#e8b478] backdrop-blur">
+                  {photo.placement === "auto-day" ? "同日自动落位" : "手动落位"}
+                </span>
+              ) : null}
             </button>
           ))}
         </div>

@@ -63,9 +63,10 @@ function dms(value) {
 
 function buildExif({ lat, lng, date, make, model }) {
   // Layout: header(8) | IFD0 | ExifIFD | GPSIFD | external data
-  const ifd0Count = 5;
-  const exifCount = 4;
   const gpsCount = lat != null && lng != null ? 6 : 0;
+  // Entries: Make, Model, Orientation, ExifIFD (+ GPSIFD only when located).
+  const ifd0Count = gpsCount ? 5 : 4;
+  const exifCount = 4;
   const ifd0Size = 2 + ifd0Count * 12 + 4;
   const exifSize = 2 + exifCount * 12 + 4;
   const gpsSize = gpsCount ? 2 + gpsCount * 12 + 4 : 0;
@@ -202,7 +203,9 @@ function comSegment(payload) {
 
 function write(name, meta, paddingBytes = 0) {
   const clean = stripApp1(BASE);
-  const exif = meta.lat != null ? buildExif(meta) : Buffer.alloc(0);
+  // Always embed the EXIF block so GPS-less camera fixtures still carry
+  // DateTimeOriginal / Make / Model (needed by the same-day placement logic).
+  const exif = buildExif(meta);
   const padding = [];
   let remaining = paddingBytes;
   while (remaining > 0) {

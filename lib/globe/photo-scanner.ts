@@ -42,6 +42,23 @@ export type ImportFailure = {
   reason: ImportFailureReason;
 };
 
+/** A camera photo without GPS, waiting for manual / same-day placement. */
+export type PendingCameraPhoto = {
+  fingerprint: string;
+  fileName: string;
+  fileSize: number;
+  lastModified: number;
+  takenAt?: string;
+  camera?: string;
+  width?: number;
+  height?: number;
+  place?: string;
+  /** 240px thumb so the pending drawer can preview it. */
+  thumb: Blob;
+  /** Memory only — never persisted; kept for previews in this session. */
+  file: File;
+};
+
 export type ImportedPhoto = {
   photo: PhotoRecord;
   /** 240 × 240 WebP/JPEG — the only image persisted for every photo. */
@@ -72,6 +89,8 @@ export type ScanResult = {
   skippedFiles: string[];
   /** Number of GPS-bearing files that survived the 64 KB header triage. */
   locatedFiles: number;
+  /** No-GPS camera photos, ready for same-day borrowing / manual placement. */
+  pending: PendingCameraPhoto[];
 };
 
 export type PreviewProgress = {
@@ -95,6 +114,10 @@ const HIDDEN_NAMES = new Set([
 const EXIF_PICK = [
   "latitude",
   "longitude",
+  "GPSLatitude",
+  "GPSLongitude",
+  "GPSLatitudeRef",
+  "GPSLongitudeRef",
   "DateTimeOriginal",
   "CreateDate",
   "Make",
@@ -167,6 +190,62 @@ function localIsoString(date: Date): string {
     `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
     `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}${offset}`
   );
+}
+
+/** Convert EXIF DMS (degrees/minutes/seconds) to a signed decimal degree. */
+function dmsToDecimal(value: unknown, ref: unknown): number | undefined {
+  const negative = typeof ref === "string" && /^[SW]/i.test(ref.trim());
+  const sign = negative ? -1 : 1;
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return Math.abs(value) <= 180 ? sign * Math.abs(value) : undefined;
+  }
+  if (Array.isArray(value) && value.length >= 2) {
+    const parts = value.map((part) => Number(part));
+    if (parts.every((part) => Number.isFinite(part))) {
+      const [deg = 0, min = 0, sec = 0] = parts;
+      const decimal = Math.abs(deg) + min / 60 + sec / 3600;
+      return sign * decimal;
+    }
+  }
+  if (typeof value === "string") {
+    const match = value
+      .match(/(-?\d+(?:\.\d+)?)\D+(\d+(?:\.\d+)?)?\D*(\d+(?:\.\d+)?)?/)
+      ?.slice(1)
+      .map((part) => (part ? Number(part) : 0));
+    if (match && Number.isFinite(match[0])) {
+      const [deg = 0, min = 0, sec = 0] = match;
+      return sign * (Math.abs(deg) + min / 60 + sec / 3600);
+    }
+  }
+  return undefined;
+}
+
+function coordinatesFromMeta(
+  meta: Record<string, unknown> | undefined,
+): { lat: number; lng: number } | null {
+  if (!meta) return null;
+  const directLat = Number(meta.latitude);
+  const directLng = Number(meta.longitude);
+  if (
+    Number.isFinite(directLat) &&
+    Number.isFinite(directLng) &&
+    Math.abs(directLat) <= 90 &&
+    Math.abs(directLng) <= 180 &&
+    !(Math.abs(directLat) < 0.0001 && Math.abs(directLng) < 0.0001)
+  ) {
+    return { lat: directLat, lng: directLng };
+  }
+  const lat = dmsToDecimal(meta.GPSLatitude, meta.GPSLatitudeRef);
+  const lng = dmsToDecimal(meta.GPSLongitude, meta.GPSLongitudeRef);
+  if (
+    lat !== undefined &&
+    lng !== undefined &&
+    Math.abs(lat) <= 90 &&
+    Math.abs(lng) <= 180
+  ) {
+    return { lat, lng };
+  }
+  return null;
 }
 
 function formatExifDate(value: unknown): string | undefined {
@@ -422,31 +501,61 @@ type LocatedFile = {
   width?: number;
   height?: number;
   fingerprint: string;
+  placement?: "auto-day" | "manual";
+};
+
+type PendingMeta = {
+  file: File;
+  fileName: string;
+  fileSize: number;
+  lastModified: number;
+  fingerprint: string;
+  takenAt?: string;
+  camera?: string;
+  width?: number;
+  height?: number;
+  place?: string;
 };
 
 type HeaderResult =
   | { kind: "located"; value: LocatedFile }
-  | { kind: "no-gps"; file: string }
+  | { kind: "no-gps"; value: PendingMeta }
   | { kind: "failed"; file: string; reason: ImportFailureReason };
+
+async function parseExifSlice(
+  blob: Blob,
+): Promise<Record<string, unknown> | undefined> {
+  try {
+    return (await exifr.parse(blob, {
+      gps: true,
+      xmp: true,
+      tiff: true,
+      exif: true,
+      interop: true,
+      translateValues: true,
+      reviveValues: true,
+      // Tokenise our own bounded slice in one go; exifr's chunked Blob reader
+      // stops at the first 64 KB and misses EXIF blocks placed after padding.
+      chunked: false,
+      pick: [...EXIF_PICK],
+    } as unknown as Parameters<typeof exifr.parse>[1])) as
+      | Record<string, unknown>
+      | undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 async function readHeaderMeta(
   file: File,
 ): Promise<Record<string, unknown> | undefined> {
-  // Only a 64 KB slice is ever handed to exifr. The File itself is not read
-  // for pixels in this phase.
-  let header: Blob | undefined = file.slice(0, HEADER_SCAN_BYTES);
-  try {
-    return (await exifr.parse(header, {
-      gps: true,
-      tiff: true,
-      exif: true,
-      pick: [...EXIF_PICK],
-    })) as Record<string, unknown> | undefined;
-  } catch {
-    return undefined;
-  } finally {
-    header = undefined;
-  }
+  // First pass: 64 KB EXIF APP1 block. Cameras write GPS/time here.
+  const header = await parseExifSlice(file.slice(0, HEADER_SCAN_BYTES));
+  if (header && coordinatesFromMeta(header)) return header;
+  // Second pass: some Sony/Canon/Nikon bodies and Lightroom XMP exports place
+  // GPS later in the file. 512 KB is still cheap compared with a full decode.
+  const larger = await parseExifSlice(file.slice(0, 512 * 1024));
+  return larger ?? header;
 }
 
 async function analyzeHeader(file: File): Promise<HeaderResult> {
@@ -454,30 +563,98 @@ async function analyzeHeader(file: File): Promise<HeaderResult> {
     return { kind: "failed", file: file.name, reason: "too-large" };
   }
   const meta = await readHeaderMeta(file);
-  const lat = Number(meta?.latitude ?? NaN);
-  const lng = Number(meta?.longitude ?? NaN);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-    return { kind: "no-gps", file: file.name };
-  }
   const takenAt =
     formatExifDate(meta?.DateTimeOriginal) ??
     formatExifDate(meta?.CreateDate) ??
     (file.lastModified ? localIsoString(new Date(file.lastModified)) : undefined);
   const make = typeof meta?.Make === "string" ? meta.Make.trim() : "";
   const model = typeof meta?.Model === "string" ? meta.Model.trim() : "";
+  const camera = [make, model].filter(Boolean).join(" ") || undefined;
+  const width = Number(meta?.ExifImageWidth ?? meta?.ImageWidth ?? 0) || undefined;
+  const height = Number(meta?.ExifImageHeight ?? meta?.ImageHeight ?? 0) || undefined;
+  const fingerprint = photoFingerprint(file);
+
+  const coords = coordinatesFromMeta(meta);
+  if (!coords) {
+    // Camera bodies often have no GPS at all — keep them for day-borrowing or
+    // manual placement instead of silently dropping them.
+    return {
+      kind: "no-gps",
+      value: {
+        file,
+        fileName: file.name,
+        fileSize: file.size,
+        lastModified: file.lastModified,
+        fingerprint,
+        takenAt,
+        camera,
+        width,
+        height,
+        place: placeHintFromFileName(file.name),
+      },
+    };
+  }
   return {
     kind: "located",
     value: {
       file,
-      lat,
-      lng,
+      lat: coords.lat,
+      lng: coords.lng,
       takenAt,
-      camera: [make, model].filter(Boolean).join(" ") || undefined,
-      width: Number(meta?.ExifImageWidth ?? meta?.ImageWidth ?? 0) || undefined,
-      height: Number(meta?.ExifImageHeight ?? meta?.ImageHeight ?? 0) || undefined,
-      fingerprint: photoFingerprint(file),
+      camera,
+      width,
+      height,
+      fingerprint,
     },
   };
+}
+
+/**
+ * Mechanism A — borrow coordinates from a GPS photo shot on the same day
+ * (or within ±6 h). This is how a folder mixing phone + camera shots keeps the
+ * camera frames on the globe.
+ */
+function borrowDayCoordinates(
+  pending: PendingMeta[],
+  located: LocatedFile[],
+): { auto: LocatedFile[]; remaining: PendingMeta[] } {
+  const donorTimes = located
+    .filter((item) => item.takenAt)
+    .map((item) => ({ item, time: Date.parse(item.takenAt!) }))
+    .filter((entry) => Number.isFinite(entry.time));
+  const auto: LocatedFile[] = [];
+  const remaining: PendingMeta[] = [];
+  for (const item of pending) {
+    const time = item.takenAt ? Date.parse(item.takenAt) : NaN;
+    if (!Number.isFinite(time)) {
+      remaining.push(item);
+      continue;
+    }
+    let best: { item: LocatedFile; delta: number } | null = null;
+    for (const donor of donorTimes) {
+      const delta = Math.abs(donor.time - time);
+      const sameDay =
+        new Date(donor.time).toDateString() === new Date(time).toDateString();
+      if (!sameDay && delta > 6 * 3600_000) continue;
+      if (!best || delta < best.delta) best = { item: donor.item, delta };
+    }
+    if (!best) {
+      remaining.push(item);
+      continue;
+    }
+    auto.push({
+      file: item.file,
+      lat: best.item.lat,
+      lng: best.item.lng,
+      takenAt: item.takenAt,
+      camera: item.camera,
+      width: item.width,
+      height: item.height,
+      fingerprint: item.fingerprint,
+      placement: "auto-day",
+    });
+  }
+  return { auto, remaining };
 }
 
 /* ------------------------------------------------------------------ */
@@ -511,6 +688,7 @@ async function makePhoto(
     displayKey: `${located.fingerprint}:display`,
     source: "local",
     demo: false,
+    placement: located.placement,
   };
   return { photo, thumb: made.thumb };
 }
@@ -555,6 +733,7 @@ export async function scanPhotoFiles(
   };
   const failures: ImportFailure[] = [];
   const located: LocatedFile[] = [];
+  const pendingMeta: PendingMeta[] = [];
 
   function progress(
     phase: ScanProgress["phase"],
@@ -585,7 +764,8 @@ export async function scanPhotoFiles(
         located.push(result.value);
       } else if (result.kind === "no-gps") {
         stats.ignored += 1;
-        failures.push({ file: result.file, reason: "no-gps" });
+        pendingMeta.push(result.value);
+        failures.push({ file: result.value.fileName, reason: "no-gps" });
       } else {
         stats.failed += 1;
         failures.push({ file: result.file, reason: result.reason });
@@ -601,13 +781,24 @@ export async function scanPhotoFiles(
     // Keep the progress bar and 3D globe alive between header batches.
     await yieldToMainThread();
   }
-  // No-GPS files must not survive into the decode queue. Clearing this array
-  // drops the last scanner-held references to those File objects.
+  // Mechanism A — camera frames without GPS inherit a same-day phone photo's
+  // coordinates; the rest stay pending for manual placement.
+  const borrowed = borrowDayCoordinates(pendingMeta, located);
+  located.push(...borrowed.auto);
+  const remainingPending = borrowed.remaining;
+
   candidates.length = 0;
 
   if (signal?.aborted) {
     progress("done", headerTotal, headerTotal, "扫描已取消");
-    return { photos: [], failures, stats, skippedFiles, locatedFiles: located.length };
+    return {
+      photos: [],
+      failures,
+      stats,
+      skippedFiles,
+      locatedFiles: located.length,
+      pending: [],
+    };
   }
 
   /* ---------- STEP 2: bounded 240px thumbnail queue ---------- */
@@ -649,8 +840,50 @@ export async function scanPhotoFiles(
     await yieldToMainThread();
   }
 
+  /* ---------- STEP 2b: thumbnails for still-pending camera photos ---------- */
+  const pending: PendingCameraPhoto[] = [];
+  const pendingTotal = remainingPending.length;
+  let pendingDone = 0;
+  for (let start = 0; start < remainingPending.length; start += thumbnailConcurrency) {
+    if (signal?.aborted) break;
+    const batch = remainingPending.slice(start, start + thumbnailConcurrency);
+    const results = await Promise.all(
+      batch.map(async (item) => {
+        try {
+          const made = await makeThumbBlob(item.file, item.width, item.height);
+          return { ok: true as const, item, thumb: made.thumb };
+        } catch {
+          return { ok: false as const, item };
+        }
+      }),
+    );
+    for (const result of results) {
+      if (result.ok) {
+        pending.push({ ...result.item, thumb: result.thumb });
+      } else {
+        stats.failed += 1;
+        failures.push({ file: result.item.fileName, reason: "decode" });
+      }
+    }
+    pendingDone += batch.length;
+    progress(
+      "thumbnail",
+      pendingDone,
+      pendingTotal,
+      `压缩待落位相机照片 · ${pendingDone}/${pendingTotal}`,
+    );
+    await yieldToMainThread();
+  }
+
   progress("done", headerTotal, headerTotal, "扫描完成");
-  return { photos, failures, stats, skippedFiles, locatedFiles: located.length };
+  return {
+    photos,
+    failures,
+    stats,
+    skippedFiles,
+    locatedFiles: located.length,
+    pending,
+  };
 }
 
 /* ------------------------------------------------------------------ */

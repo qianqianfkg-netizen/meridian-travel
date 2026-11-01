@@ -422,7 +422,7 @@ async function main() {
     overlayText.replace(/\s+/g, " ").slice(0, 80),
   );
   await waitForOverlayDone(page);
-  await waitFor(page, () => window.__GLOBE_DEBUG__?.photos === 2, null, 20_000);
+  await waitFor(page, () => window.__GLOBE_DEBUG__?.photos === 3, null, 20_000);
   await page.waitForTimeout(1_500);
   const importStats = (await page.getByTestId("globe-scan-stats").textContent()) ?? "";
   const dbAfterImport = await readGlobeDb(page);
@@ -516,7 +516,7 @@ async function main() {
   /* ---------------- reload → IndexedDB restore ---------------- */
   await page.reload({ waitUntil: "domcontentloaded" });
   await waitFor(page, () => Boolean(window.__GLOBE_MAP__), null, 20_000);
-  await waitFor(page, () => window.__GLOBE_DEBUG__?.photos === 2, null, 30_000);
+  await waitFor(page, () => window.__GLOBE_DEBUG__?.photos === 3, null, 30_000);
   await page.waitForTimeout(2_000);
   const restoredStats = (await page.getByTestId("globe-scan-stats").textContent()) ?? "";
   const dbAfterReload = await readGlobeDb(page);
@@ -587,7 +587,7 @@ async function main() {
   await waitForOverlayDone(page);
   await waitFor(
     page,
-    () => window.__GLOBE_DEBUG__?.stats?.updated === 2,
+    () => window.__GLOBE_DEBUG__?.stats?.updated === 3,
     null,
     30_000,
   );
@@ -595,9 +595,9 @@ async function main() {
   const afterDuplicate = await page.evaluate(() => window.__GLOBE_DEBUG__);
   record(
     "duplicate import updates instead of duplicating",
-    afterDuplicate.photos === 2 &&
+    afterDuplicate.photos === 3 &&
       afterDuplicate.stats.added === 0 &&
-      afterDuplicate.stats.updated === 2,
+      afterDuplicate.stats.updated === 3,
     `photos=${afterDuplicate.photos} +${afterDuplicate.stats.added} ↻${afterDuplicate.stats.updated}`,
   );
 
@@ -633,7 +633,7 @@ async function main() {
     },
   );
   await waitForOverlayDone(page);
-  await waitFor(page, () => window.__GLOBE_DEBUG__?.photos === 3, null, 30_000);
+  await waitFor(page, () => window.__GLOBE_DEBUG__?.photos === 4, null, 30_000);
   await page.waitForTimeout(1_200);
   const fallback = await page.evaluate(() => ({
     labels: window.__GLOBE_DEBUG__.buckets.map((bucket) => bucket.label),
@@ -716,7 +716,7 @@ async function main() {
 
   /* ---------------- 64 KB header cutoff ---------------- */
   // The GPS EXIF block in this fixture sits after 72 KB of COM padding.
-  // Full-file parsing finds it, but the 64 KB header triage must not.
+  // The 64 KB triage misses it; the 512 KB second pass must recover it.
   await page
     .getByTestId("globe-file-input")
     .setInputFiles([readFixture("gps-beyond-64k.jpg")]);
@@ -725,7 +725,7 @@ async function main() {
     page,
     () =>
       window.__GLOBE_DEBUG__?.stats?.scanned === 1 &&
-      window.__GLOBE_DEBUG__?.stats?.ignored === 1,
+      window.__GLOBE_DEBUG__?.stats?.located === 1,
     null,
     30_000,
   );
@@ -737,13 +737,13 @@ async function main() {
   }));
   const headerDb = await readGlobeDb(page);
   record(
-    "64 KB header triage never decodes / stores a late-EXIF photo",
-    headerDebug.photos === 24 &&
-      headerDebug.demo === true &&
+    "512 KB second EXIF pass recovers a late GPS block (>64 KB padding)",
+    headerDebug.photos === 1 &&
+      headerDebug.demo === false &&
       headerDebug.stats?.scanned === 1 &&
-      headerDebug.stats?.located === 0 &&
-      headerDebug.stats?.ignored === 1 &&
-      headerDb.keys.length === 0,
+      headerDebug.stats?.located === 1 &&
+      headerDebug.stats?.ignored === 0 &&
+      headerDb.keys.length > 0,
     `scanned=${headerDebug.stats?.scanned} located=${headerDebug.stats?.located} ignored=${headerDebug.stats?.ignored} keys=${headerDb.keys.length}`,
   );
 

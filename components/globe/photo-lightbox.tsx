@@ -170,6 +170,17 @@ export function PhotoLightbox({
               {photo.place ?? photo.city ?? "未命名地点"}
             </p>
             <p className="mt-1 text-[10px] text-white/45">{region || "未知区域"}</p>
+            {photo.placement ? (
+              <span
+                className="mt-2 inline-flex items-center gap-1 rounded-full border border-[#e8b478]/30 bg-[#e8b478]/10 px-2 py-0.5 font-mono text-[7.5px] tracking-[0.04em] text-[#e8b478]"
+                data-testid="photo-placement-badge"
+              >
+                <MapPin className="h-2.5 w-2.5" />
+                {photo.placement === "auto-day"
+                  ? "已按同日行程自动落位"
+                  : "手动指定地点落位"}
+              </span>
+            ) : null}
           </div>
           <div className="grid grid-cols-2 gap-x-6 gap-y-2 font-mono text-[8px] uppercase tracking-[0.08em] text-white/35 sm:grid-cols-3">
             <span className="inline-flex items-center gap-1.5">
