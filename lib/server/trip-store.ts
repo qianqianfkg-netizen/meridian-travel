@@ -162,7 +162,12 @@ export async function upsertTrip(trip: Trip): Promise<Trip> {
       await upsertSupabase(validated);
       return validated;
     } catch (error) {
-      console.warn("[store] Supabase write failed, falling back to file", error);
+      // Keep the generation: the client still mirrors this trip in
+      // localStorage, so「我的行囊」remains usable even when Supabase/RLS fails.
+      console.warn(
+        "[store] Supabase trip_projects upsert failed; persisting to file fallback instead:",
+        error instanceof Error ? error.message : error,
+      );
     }
   }
 

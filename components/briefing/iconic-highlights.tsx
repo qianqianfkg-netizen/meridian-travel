@@ -4,6 +4,8 @@ import * as React from "react";
 import { MapPin, Plus, Sparkles } from "lucide-react";
 import type { CountryBriefing, IconicHighlight } from "@/types/schema";
 import { flagEmoji } from "@/lib/briefings";
+import { SafeImage } from "@/components/ui/safe-image";
+import { curatedFallbacksFor } from "@/lib/image-fallbacks";
 import { cn } from "@/lib/utils";
 
 function xmlEscape(value: string) {
@@ -54,11 +56,6 @@ export function IconicHighlights({
 }) {
   // Single-row "初见山河" gallery: hard cap at four cards.
   const highlights = (briefing.iconicHighlights ?? []).slice(0, 4);
-  const [failed, setFailed] = React.useState<Record<number, boolean>>({});
-
-  React.useEffect(() => {
-    setFailed({});
-  }, [briefing.id]);
 
   if (!highlights.length) return null;
 
@@ -86,29 +83,35 @@ export function IconicHighlights({
 
       <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         {highlights.map((highlight, index) => {
-          const src =
-            !failed[index] && highlight.imageUrl
-              ? highlight.imageUrl
-              : highlightFallback(
-                  highlight,
-                  briefing.countryCode,
-                  briefing.accent ?? "#8a6b4f",
-                );
+          const svgFallback = highlightFallback(
+            highlight,
+            briefing.countryCode,
+            briefing.accent ?? "#8a6b4f",
+          );
+          // real source → WM retry → curated Unsplash pool → local SVG art
+          const fallbacks = [
+            ...curatedFallbacksFor(
+              `${briefing.id}:${highlight.name}:${index}`,
+              3,
+              1200,
+            ),
+            svgFallback,
+          ];
           return (
             <article
               key={`${highlight.name}-${index}`}
               data-testid={`iconic-highlight-${index}`}
               className="group relative aspect-[4/3] overflow-hidden rounded-2xl border border-border/80 bg-muted"
             >
-              <img
-                src={src}
+              <SafeImage
+                src={highlight.imageUrl}
+                fallback={svgFallback}
+                fallbacks={fallbacks}
                 alt={`${highlight.name} · ${highlight.city ?? briefing.countryName}`}
                 loading="lazy"
-                decoding="async"
-                onError={() =>
-                  setFailed((previous) => ({ ...previous, [index]: true }))
-                }
-                className="h-full w-full object-cover transition-transform duration-[1.2s] group-hover:scale-[1.04]"
+                width={1000}
+                containerClassName="absolute inset-0"
+                className="transition-transform duration-[1.2s] group-hover:scale-[1.04]"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-black/5" />
               <div className="absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3">

@@ -33,6 +33,11 @@ import { getProjectCountries, type CoverPreference, type Trip } from "@/types/sc
 import { dateRange } from "@/lib/utils";
 import { haversineKm } from "@/lib/geo";
 import { coverFallback, firstTripImage } from "@/lib/cover";
+import {
+  emitTripsUpdated,
+  readLocalTrips,
+  saveLocalTrip,
+} from "@/lib/trips-local";
 import { cn } from "@/lib/utils";
 
 const STUDIO_DRAFT_KEY = "meridian:studio:last-trip:v1";
@@ -65,6 +70,20 @@ export function StudioClient({
   React.useEffect(() => {
     setTrip(initialTrip);
   }, [initialTrip, setTrip]);
+
+  // Journeys → Studio handoff via `?trip=<id>`: when the server could not see
+  // the trip (Supabase empty / RLS / serverless cold cache), load the browser
+  // mirror so the saved itinerary still opens for editing.
+  React.useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get("trip");
+    if (!requested || requested === initialTrip.id) return;
+    const local = readLocalTrips().find((entry) => entry.id === requested);
+    if (!local) return;
+    setTrip(local);
+    toast.message("已从浏览器缓存载入行程", {
+      description: local.title,
+    });
+  }, [initialTrip.id, setTrip]);
 
   /**
    * Briefing → Studio handoff.
@@ -156,6 +175,9 @@ export function StudioClient({
     } catch {
       /* storage may be unavailable in private mode */
     }
+    // Mirror into the list that「我的行囊」reads and notify same-tab listeners.
+    saveLocalTrip(payload);
+    emitTripsUpdated();
 
     try {
       const response = await fetch("/api/trips", {
@@ -170,17 +192,20 @@ export function StudioClient({
         throw new Error(body?.error ?? "保存失败");
       }
       const data = (await response.json()) as { trip: Trip };
+      saveLocalTrip(data.trip);
+      emitTripsUpdated();
       markSaved(data.trip);
       toast.success("行程已保存", {
         description:
           storageMode === "supabase"
-            ? "已同步到 Supabase trip_projects · 同时写入 localStorage"
-            : "已写入 .data/trips.json · 同时保存到 localStorage",
+            ? "已同步到 Supabase trip_projects · 已写入 localStorage（我的行囊立即可见）"
+            : "已写入 .data/trips.json · 已写入 localStorage（我的行囊立即可见）",
       });
     } catch (error) {
       markSaving(false);
       toast.error(error instanceof Error ? error.message : "保存失败", {
-        description: "行程已安全保存在浏览器 localStorage，可稍后重试同步。",
+        description:
+          "行程已保存在浏览器 localStorage，「我的行囊」仍可立即看到；稍后可重试云端同步。",
       });
     }
   }, [markSaved, markSaving, saving, storageMode]);

@@ -33,6 +33,16 @@ import {
   resolveCover,
 } from "@/lib/cover";
 import { cn, dateRange, formatNumber, humanDate } from "@/lib/utils";
+import {
+  LEGACY_STUDIO_TRIP_KEY,
+  LOCAL_TRIPS_KEY,
+  TRIPS_UPDATED_EVENT,
+  emitTripsUpdated,
+  mergeTrips,
+  readLocalTrips,
+  removeLocalTrip,
+  saveLocalTrip,
+} from "@/lib/trips-local";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { SafeImage } from "@/components/ui/safe-image";
@@ -499,15 +509,70 @@ export function JourneysClient({
   const [previewTrip, setPreviewTrip] = React.useState<Trip | null>(null);
   const [statusBusy, setStatusBusy] = React.useState<string | null>(null);
 
+  const remoteRef = React.useRef<Trip[]>(initialTrips);
+
+  const applyLocalMerge = React.useCallback(() => {
+    setTrips(mergeTrips(remoteRef.current, readLocalTrips()));
+  }, []);
+
+  const refreshTrips = React.useCallback(async () => {
+    try {
+      const response = await fetch("/api/trips", { cache: "no-store" });
+      if (response.ok) {
+        const data = (await response.json()) as { trips?: Trip[] };
+        if (Array.isArray(data.trips)) remoteRef.current = data.trips;
+      }
+    } catch {
+      /* server unavailable: the browser mirror still renders */
+    } finally {
+      applyLocalMerge();
+    }
+  }, [applyLocalMerge]);
+
+  // Never let a failed/empty server list hide trips saved in this browser.
   React.useEffect(() => {
-    setTrips(initialTrips);
-  }, [initialTrips]);
+    remoteRef.current = initialTrips;
+    setTrips(mergeTrips(initialTrips, readLocalTrips()));
+    void refreshTrips();
+  }, [initialTrips, refreshTrips]);
+
+  // Real-time refresh: Studio save, other tabs, and window re-focus.
+  React.useEffect(() => {
+    const onUpdate = () => {
+      applyLocalMerge();
+      void refreshTrips();
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (
+        !event.key ||
+        event.key === LOCAL_TRIPS_KEY ||
+        event.key === LEGACY_STUDIO_TRIP_KEY
+      ) {
+        onUpdate();
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") onUpdate();
+    };
+    window.addEventListener(TRIPS_UPDATED_EVENT, onUpdate);
+    window.addEventListener("focus", onUpdate);
+    window.addEventListener("storage", onStorage);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener(TRIPS_UPDATED_EVENT, onUpdate);
+      window.removeEventListener("focus", onUpdate);
+      window.removeEventListener("storage", onStorage);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [applyLocalMerge, refreshTrips]);
 
   // Shareable read-only link: /journeys?preview=<trip id>
   React.useEffect(() => {
     const id = new URLSearchParams(window.location.search).get("preview");
     if (!id) return;
-    const match = initialTrips.find((trip) => trip.id === id);
+    const match = mergeTrips(remoteRef.current, readLocalTrips()).find(
+      (trip) => trip.id === id,
+    );
     if (match) setPreviewTrip(match);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -538,9 +603,14 @@ export function JourneysClient({
       });
       if (!response.ok) throw new Error("封面保存失败");
       const data = (await response.json()) as { trip: Trip };
+      saveLocalTrip(data.trip);
+      remoteRef.current = remoteRef.current.map((entry) =>
+        entry.id === data.trip.id ? data.trip : entry,
+      );
       setTrips((current) =>
         current.map((entry) => (entry.id === data.trip.id ? data.trip : entry)),
       );
+      emitTripsUpdated();
       setCoverTrip(null);
       toast.success("封面已更新", {
         description:
@@ -572,9 +642,14 @@ export function JourneysClient({
       });
       if (!response.ok) throw new Error("状态更新失败");
       const data = (await response.json()) as { trip: Trip };
+      saveLocalTrip(data.trip);
+      remoteRef.current = remoteRef.current.map((entry) =>
+        entry.id === data.trip.id ? data.trip : entry,
+      );
       setTrips((current) =>
         current.map((entry) => (entry.id === data.trip.id ? data.trip : entry)),
       );
+      emitTripsUpdated();
       toast.success("行程状态已更新", {
         description: `${trip.title} · ${statusMeta[status].label}`,
       });
@@ -593,7 +668,14 @@ export function JourneysClient({
         method: "DELETE",
       });
       if (!response.ok) throw new Error("删除失败");
-      setTrips((current) => current.filter((trip) => trip.id !== deleteTarget.id));
+      removeLocalTrip(deleteTarget.id);
+      remoteRef.current = remoteRef.current.filter(
+        (trip) => trip.id !== deleteTarget.id,
+      );
+      setTrips((current) =>
+        current.filter((trip) => trip.id !== deleteTarget.id),
+      );
+      emitTripsUpdated();
       toast.success("行程已删除", { description: deleteTarget.title });
       setDeleteTarget(null);
       router.refresh();

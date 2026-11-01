@@ -3,6 +3,7 @@
 import * as React from "react";
 import type { DestinationAtom } from "@/types/atom";
 import { atomCoverDataUri } from "@/lib/atoms/cover";
+import { curatedFallbacksFor } from "@/lib/image-fallbacks";
 import { visualThemeFor } from "@/lib/atoms/atom-utils";
 import { cn } from "@/lib/utils";
 
@@ -23,7 +24,14 @@ export function AtomCover({
   className?: string;
   compact?: boolean;
 }) {
-  const images = atom.images.filter(Boolean);
+  // Real CDN images first, then the curated Unsplash pool, then SVG art.
+  const images = React.useMemo(
+    () => [
+      ...atom.images.filter(Boolean),
+      ...curatedFallbacksFor(`atom:${atom.id}`, 3, 1000),
+    ],
+    [atom.id, atom.images],
+  );
   const [index, setIndex] = React.useState(0);
   const [failed, setFailed] = React.useState(images.length === 0);
   const [loaded, setLoaded] = React.useState(false);
