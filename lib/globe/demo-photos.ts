@@ -321,7 +321,7 @@ function sceneLayer(scene: Scene, random: () => number, palette: Palette): strin
           <path d="M0 470 L800 470 L800 600 L0 600 Z"/>
           ${[250, 400, 550]
             .map(
-              (x, index) =>
+              (x) =>
                 `<path d="M${x - 48} 470 L${x - 40} 330 Q${x} 270 ${x + 40} 330 L${x + 48} 470 Z"/>
                  <path d="M${x - 40} 360 L${x - 28} 330 L${x - 16} 360 Z" opacity=".8"/>`,
             )

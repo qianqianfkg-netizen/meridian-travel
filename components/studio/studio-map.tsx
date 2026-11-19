@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import maplibregl, {
-  type GeoJSONSource,
   type Map as MapLibreMap,
   type StyleSpecification,
 } from "maplibre-gl";

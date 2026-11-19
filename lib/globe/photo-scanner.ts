@@ -13,11 +13,11 @@ export const SUPPORTED_EXTENSIONS = [
 ] as const;
 
 /**
- * Step 1 only reads the first 64 KB of each file. GPS / DateTimeOriginal live
+ * Step 1 only reads a bounded window of each file. GPS / DateTimeOriginal live
  * in the EXIF APP1 block at the head of a JPEG, so thousands of files can be
- * triaged without decoding a single pixel.
+ * triaged without decoding a single pixel. The window sizes themselves live in
+ * `lib/globe/exif.ts` (`EXIF_SCAN_WINDOWS`) — they are that module's contract.
  */
-export const HEADER_SCAN_BYTES = 64 * 1024;
 export const THUMB_SIZE = 240;
 export const THUMB_QUALITY = 0.72;
 /** Decode directly to a small bitmap; avoids 6 × 50MP RGBA spikes. */
@@ -111,24 +111,6 @@ const HIDDEN_NAMES = new Set([
   "icon\r",
 ]);
 
-const EXIF_PICK = [
-  "latitude",
-  "longitude",
-  "GPSLatitude",
-  "GPSLongitude",
-  "GPSLatitudeRef",
-  "GPSLongitudeRef",
-  "DateTimeOriginal",
-  "CreateDate",
-  "Make",
-  "Model",
-  "ImageWidth",
-  "ImageHeight",
-  "ExifImageWidth",
-  "ExifImageHeight",
-  "Orientation",
-] as const;
-
 export function extensionOf(name: string): string {
   const index = name.lastIndexOf(".");
   return index >= 0 ? name.slice(index + 1).toLowerCase() : "";
@@ -173,90 +155,6 @@ export function placeHintFromFileName(name: string): string | undefined {
     .trim();
   if (!base || /^\d+$/.test(base)) return undefined;
   return base.slice(0, 48);
-}
-
-/**
- * EXIF has no timezone. Keep the camera's wall clock and attach the local
- * offset so a photo taken at 08:12 still reads 08:12 after storage.
- */
-function localIsoString(date: Date): string {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  const offsetMinutes = -date.getTimezoneOffset();
-  const sign = offsetMinutes >= 0 ? "+" : "-";
-  const offsetHours = Math.floor(Math.abs(offsetMinutes) / 60);
-  const offsetRest = Math.abs(offsetMinutes) % 60;
-  const offset = `${sign}${pad(offsetHours)}:${pad(offsetRest)}`;
-  return (
-    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
-    `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}${offset}`
-  );
-}
-
-/** Convert EXIF DMS (degrees/minutes/seconds) to a signed decimal degree. */
-function dmsToDecimal(value: unknown, ref: unknown): number | undefined {
-  const negative = typeof ref === "string" && /^[SW]/i.test(ref.trim());
-  const sign = negative ? -1 : 1;
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return Math.abs(value) <= 180 ? sign * Math.abs(value) : undefined;
-  }
-  if (Array.isArray(value) && value.length >= 2) {
-    const parts = value.map((part) => Number(part));
-    if (parts.every((part) => Number.isFinite(part))) {
-      const [deg = 0, min = 0, sec = 0] = parts;
-      const decimal = Math.abs(deg) + min / 60 + sec / 3600;
-      return sign * decimal;
-    }
-  }
-  if (typeof value === "string") {
-    const match = value
-      .match(/(-?\d+(?:\.\d+)?)\D+(\d+(?:\.\d+)?)?\D*(\d+(?:\.\d+)?)?/)
-      ?.slice(1)
-      .map((part) => (part ? Number(part) : 0));
-    if (match && Number.isFinite(match[0])) {
-      const [deg = 0, min = 0, sec = 0] = match;
-      return sign * (Math.abs(deg) + min / 60 + sec / 3600);
-    }
-  }
-  return undefined;
-}
-
-function coordinatesFromMeta(
-  meta: Record<string, unknown> | undefined,
-): { lat: number; lng: number } | null {
-  if (!meta) return null;
-  const directLat = Number(meta.latitude);
-  const directLng = Number(meta.longitude);
-  if (
-    Number.isFinite(directLat) &&
-    Number.isFinite(directLng) &&
-    Math.abs(directLat) <= 90 &&
-    Math.abs(directLng) <= 180 &&
-    !(Math.abs(directLat) < 0.0001 && Math.abs(directLng) < 0.0001)
-  ) {
-    return { lat: directLat, lng: directLng };
-  }
-  const lat = dmsToDecimal(meta.GPSLatitude, meta.GPSLatitudeRef);
-  const lng = dmsToDecimal(meta.GPSLongitude, meta.GPSLongitudeRef);
-  if (
-    lat !== undefined &&
-    lng !== undefined &&
-    Math.abs(lat) <= 90 &&
-    Math.abs(lng) <= 180
-  ) {
-    return { lat, lng };
-  }
-  return null;
-}
-
-function formatExifDate(value: unknown): string | undefined {
-  if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    return localIsoString(value);
-  }
-  if (typeof value === "string") {
-    const parsed = new Date(value);
-    if (!Number.isNaN(parsed.getTime())) return localIsoString(parsed);
-  }
-  return undefined;
 }
 
 /**

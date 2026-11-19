@@ -263,13 +263,6 @@ function briefingFor(prompt) {
       coreRivers: ["拉普拉塔河", "巴拉那河", "乌拉圭河"],
       coreRanges: ["安第斯山脉", "潘帕斯草原", "巴塔哥尼亚高原"],
       climateZones: ["温带草原气候", "高山气候", "亚寒带荒漠气候"],
-      features: [
-        { label: "安第斯山脉", kind: "mountain", x: 20, y: 45 },
-        { label: "潘帕斯草原", kind: "plain", x: 55, y: 62 },
-        { label: "巴塔哥尼亚", kind: "plateau", x: 45, y: 85 },
-        { label: "拉普拉塔河", kind: "river", x: 68, y: 58 },
-        { label: "大西洋", kind: "sea", x: 86, y: 55 },
-      ],
     },
     iconicHighlights: [
       {

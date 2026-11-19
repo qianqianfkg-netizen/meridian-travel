@@ -70,39 +70,6 @@ function buildGeography(value: unknown): AiBriefingDraft["geography"] {
   const boundsRaw = asRecord(raw.bounds);
   const capitalRaw = asRecord(raw.capital);
   const neighborsRaw = asRecord(raw.neighbors);
-  const allowedKinds = [
-    "mountain",
-    "river",
-    "desert",
-    "sea",
-    "plain",
-    "plateau",
-    "forest",
-    "lake",
-  ] as const;
-  const features = pickArray(raw.features)
-    .map((item) => {
-      const feature = asRecord(item);
-      const kind = pickText(feature.kind, "", 20).toLowerCase();
-      if (!allowedKinds.includes(kind as (typeof allowedKinds)[number])) {
-        return null;
-      }
-      const label = pickText(feature.label, "", 40);
-      if (!label) return null;
-      return {
-        label,
-        kind: kind as (typeof allowedKinds)[number],
-        ...(typeof feature.x === "number"
-          ? { x: clampNumber(feature.x, 50, 0, 100) }
-          : {}),
-        ...(typeof feature.y === "number"
-          ? { y: clampNumber(feature.y, 50, 0, 100) }
-          : {}),
-      };
-    })
-    .filter((item): item is NonNullable<typeof item> => Boolean(item))
-    .slice(0, 8);
-
   const highest = asRecord(raw.highestPoint);
   const lowest = asRecord(raw.lowestPoint);
   const highestName = pickText(highest.name, "", 60);
@@ -175,7 +142,6 @@ function buildGeography(value: unknown): AiBriefingDraft["geography"] {
     ...(typeof raw.population === "string" && raw.population.trim()
       ? { population: raw.population.trim() }
       : {}),
-    ...(features.length ? { features } : {}),
   };
 }
 

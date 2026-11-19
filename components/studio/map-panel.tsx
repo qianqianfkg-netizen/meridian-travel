@@ -363,7 +363,7 @@ export function DayMapPanel() {
           </div>
           {dayMarkers.length ? (
             <ol className="space-y-1">
-              {dayMarkers.map((marker, index) => {
+              {dayMarkers.map((marker) => {
                 const meta = markerMeta(marker);
                 const Icon = meta.icon;
                 const selected = activeItemId === marker.itemId;

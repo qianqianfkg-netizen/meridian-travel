@@ -489,18 +489,6 @@ function areaMatches(atom: DestinationAtom, area?: string) {
   );
 }
 
-function filterByArea<T extends DestinationAtom>(atoms: T[], area?: string) {
-  if (!area?.trim()) return atoms;
-  const parsed = parseCityArea(area);
-  const filtered = atoms.filter((atom) =>
-    parsed.area
-      ? atomMatchesArea(atom, parsed.area, parsed.city)
-      : areaMatches(atom, area),
-  );
-  // A too-narrow area ("苏丹艾哈迈德") should not produce an empty library.
-  return filtered.length ? filtered : atoms;
-}
-
 /**
  * Narrow AI/cache results to the requested city/area. Area aliases such as
  * 东山区 → Higashiyama are translated by `atomMatchesArea`.
@@ -1204,7 +1192,7 @@ function archiveNotice(entry: AtomArchiveEntry, kind: "attraction" | "restaurant
   return `📦 命中「${entry.destination}」离线精品${kind === "attraction" ? "景点" : "餐厅"}档案 · 零 Token。配置 LLM_API_KEY 可解锁全球任意目的地实时生成。`;
 }
 
-function cachedNotice(store: "supabase" | "file", kind: "attraction" | "restaurant") {
+function cachedNotice(store: "supabase" | "file") {
   return `⚡ 已命中${store === "supabase" ? " Supabase 云端" : "服务端本地 .data/atoms.json"}缓存 · 零 Token、零等待。`;
 }
 
@@ -1517,7 +1505,7 @@ export async function generateAttractionAtoms(
           attractions: final,
           restaurants: [],
           entities: final.map(atomToGeoEntity),
-          notice: `${cachedNotice(hit.store, "attraction")} ${granularityNotice(
+          notice: `${cachedNotice(hit.store)} ${granularityNotice(
             destination,
             archive,
             granularity,
@@ -1762,7 +1750,7 @@ export async function generateRestaurantAtoms(
           attractions: [],
           restaurants: final,
           entities: final.map(atomToGeoEntity),
-          notice: `${cachedNotice(hit.store, "restaurant")} ${granularityNotice(
+          notice: `${cachedNotice(hit.store)} ${granularityNotice(
             destination,
             archive,
             granularity,

@@ -146,7 +146,7 @@ export function BriefingReader({ briefing }: { briefing: CountryBriefing }) {
       },
       { rootMargin: "-20% 0px -60% 0px", threshold: 0 },
     );
-    CHAPTERS.forEach((chapter, index) => {
+    CHAPTERS.forEach((_, index) => {
       const element = document.getElementById(`briefing-chapter-${index}`);
       if (element) observer.observe(element);
     });

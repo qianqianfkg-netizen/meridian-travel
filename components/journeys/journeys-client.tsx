@@ -9,12 +9,9 @@ import {
   BedDouble,
   CalendarDays,
   Camera,
-  Check,
-  Clock3,
   Compass,
   Globe2,
   Images,
-  Loader2,
   MapPin,
   Plane,
   Plus,
@@ -29,7 +26,6 @@ import { toast } from "sonner";
 import type { CoverPreference, Trip } from "@/types/schema";
 import {
   coverFallback,
-  firstTripImage,
   resolveCover,
 } from "@/lib/cover";
 import { cn, dateRange, formatNumber, humanDate } from "@/lib/utils";

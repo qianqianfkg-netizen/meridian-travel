@@ -1,6 +1,6 @@
 {
   "name": "meridian-travel-workbench",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Meridian · 旅行全生命周期工作台 — 风物志 / 造物台 / 行囊 / 地球相册",
   "scripts": {

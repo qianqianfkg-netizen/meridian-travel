@@ -376,7 +376,6 @@ export default function GlobeCanvas({
   const onViewRef = React.useRef(onViewChange);
   const [ready, setReady] = React.useState(false);
   const [slow, setSlow] = React.useState(false);
-  const [drawerInset, setDrawerInset] = React.useState(0);
   const drawerInsetRef = React.useRef(0);
 
   styleModeRef.current = styleMode;
@@ -390,7 +389,6 @@ export default function GlobeCanvas({
     const sync = () => {
       const next = media.matches ? 440 : 0;
       drawerInsetRef.current = next;
-      setDrawerInset(next);
     };
     sync();
     media.addEventListener("change", sync);

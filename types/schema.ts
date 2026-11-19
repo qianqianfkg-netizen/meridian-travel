@@ -411,25 +411,6 @@ export const DeepDiveSchema = z.object({
   futureOutlook: NonEmptyText,
 });
 
-/** 地理示意数据：经纬范围、首都、四邻与地形要素。 */
-export const GeographyFeatureSchema = z.object({
-  label: z.string().trim().min(1).max(40),
-  kind: z.enum([
-    "mountain",
-    "river",
-    "desert",
-    "sea",
-    "plain",
-    "plateau",
-    "forest",
-    "lake",
-  ]),
-  note: z.string().trim().max(80).optional(),
-  /** 在疆域示意图中的相对位置（0–100）。 */
-  x: z.number().min(0).max(100).optional(),
-  y: z.number().min(0).max(100).optional(),
-});
-
 export const GeoPointSchema = z.object({
   name: NonEmptyText.max(60),
   /** 海拔（米），最低点可为负数。 */
@@ -466,7 +447,6 @@ export const GeographyProfileSchema = z.object({
   areaKm2: z.number().positive().optional(),
   areaComparison: z.string().trim().optional(),
   population: z.string().trim().optional(),
-  features: z.array(GeographyFeatureSchema).max(8).optional(),
 });
 
 /** 国家最著名的核心景点之一：名称、城市、一句精华介绍与代表图。 */
@@ -578,7 +558,6 @@ export const CountryBriefingSchema = z.object({
 });
 
 export type GeographyProfile = z.infer<typeof GeographyProfileSchema>;
-export type GeographyFeature = z.infer<typeof GeographyFeatureSchema>;
 
 export type PracticalInfo = z.infer<typeof PracticalInfoSchema>;
 export type SignatureFood = z.infer<typeof SignatureFoodSchema>;

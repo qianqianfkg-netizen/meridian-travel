@@ -28,7 +28,6 @@ import {
   CircleDot,
   Clock3,
   GripVertical,
-  Hotel,
   ImagePlus,
   MoreHorizontal,
   MoveRight,
@@ -392,11 +391,9 @@ function ActivityCard({
 function SortableItem({
   item,
   dayCount,
-  onOpenTickets,
 }: {
   item: ItineraryItem;
   dayCount: number;
-  onOpenTickets: (day: number) => void;
 }) {
   const openDetail = useStudioStore((state) => state.openDetail);
   const selectItem = useStudioStore((state) => state.selectItem);
@@ -651,7 +648,6 @@ function DayColumn({
                 <SortableItem
                   item={item}
                   dayCount={trip.days.length}
-                  onOpenTickets={onOpenTickets}
                 />
                 {index < items.length - 1 &&
                 (dayLegs?.itemsToNext[item.id] || routing) ? (

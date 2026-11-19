@@ -171,7 +171,7 @@ function useObjectUrls() {
   const urlsRef = React.useRef<ObjectUrls>({});
   const [urls, setUrls] = React.useState<ObjectUrls>({});
   const add = React.useCallback((next: ObjectUrls) => {
-    Object.entries(next).forEach(([id, entry]) => {
+    Object.entries(next).forEach(([id]) => {
       const previous = urlsRef.current[id];
       if (previous) {
         URL.revokeObjectURL(previous.thumb);
@@ -270,7 +270,6 @@ export function GlobeClient() {
   const [pendingUrls, setPendingUrls] = React.useState<Record<string, string>>(
     {},
   );
-  const [locatingPending, setLocatingPending] = React.useState(false);
   const [placeLang, setPlaceLang] = React.useState<PlaceLanguage>("en");
   const [clockOffset, setClockOffset] = React.useState(0);
   const [unplacedClusters, setUnplacedClusters] = React.useState<
@@ -486,7 +485,20 @@ export function GlobeClient() {
             const remaining = pending.filter(
               (item) => !placedIds.has(item.fingerprint),
             );
-            const merged = [...result.photos, ...absorbed];
+            // Absorbed records may already be present: once a GPS-less photo
+            // has been absorbed it gains coordinates and therefore becomes an
+            // anchor for the next run, so re-importing the same file would
+            // otherwise append a second copy (photos=2 -> 4).
+            const merged = [...result.photos];
+            const seen = new Set(
+              merged.map((photo) => photo.fingerprint ?? photo.id),
+            );
+            for (const photo of absorbed) {
+              const key = photo.fingerprint ?? photo.id;
+              if (seen.has(key)) continue;
+              seen.add(key);
+              merged.push(photo);
+            }
             addUrls(absorbedUrls);
             setPending(remaining);
             void savePendingPhotos(remaining);
@@ -933,17 +945,24 @@ export function GlobeClient() {
     setPlaceLang(language);
     void savePlaceLanguage(language);
     setPlaceLanguage(language);
-    // Force a re-resolve in the new language.
+    // Force a re-resolve in the new language. Demo photos are exempt: their
+    // labels are a curated fixed footprint (no lat/lng geocoding involved), and
+    // the offline gazetteer only carries Chinese names — clearing them would
+    // wipe the demo albums for good on the first switch to English.
     setPhotos((current) =>
-      current.map((photo) => ({
-        ...photo,
-        city: undefined,
-        district: undefined,
-        admin: undefined,
-        country: undefined,
-        countryCode: undefined,
-        geocodeSource: undefined,
-      })),
+      current.map((photo) =>
+        photo.demo
+          ? photo
+          : {
+              ...photo,
+              city: undefined,
+              district: undefined,
+              admin: undefined,
+              country: undefined,
+              countryCode: undefined,
+              geocodeSource: undefined,
+            },
+      ),
     );
   }
 

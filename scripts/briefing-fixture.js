@@ -39,12 +39,6 @@ module.exports = function countryBriefing() {
       coreRivers: ["亚马逊河", "马拉尼翁河", "乌卡亚利河"],
       coreRanges: ["安第斯山脉"],
       climateZones: ["沿海沙漠气候", "高原山地气候", "热带雨林气候"],
-      features: [
-        { label: "安第斯山脉", kind: "mountain", x: 55, y: 52 },
-        { label: "亚马逊雨林", kind: "forest", x: 80, y: 55 },
-        { label: "沿海沙漠", kind: "desert", x: 22, y: 55 },
-        { label: "的的喀喀湖", kind: "lake", x: 67, y: 80 },
-      ],
     },
     iconicHighlights: [
       {

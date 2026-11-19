@@ -2,8 +2,6 @@
 
 import * as React from "react";
 import {
-  ArrowUpRight,
-  Check,
   Cpu,
   Hotel,
   Loader2,

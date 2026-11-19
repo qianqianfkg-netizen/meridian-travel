@@ -14,7 +14,6 @@ import {
   Star,
   Trash2,
   UtensilsCrossed,
-  Wand2,
   X,
   Zap,
 } from "lucide-react";
@@ -77,13 +76,6 @@ const PASTE_SAMPLE = `D1 伊斯坦布尔老城：清晨先去圣索菲亚大教�
 D2 下午逛大巴扎，傍晚去加拉塔塔看日落；晚餐订 Seven Hills Restaurant 的天台，正对两座清真寺。`;
 // The extra spaces keep the template literal readable while the sample stays
 // a single dense paragraph for the demo.
-
-function readError(raw: unknown) {
-  if (raw && typeof raw === "object" && "error" in raw) {
-    return String((raw as { error?: unknown }).error ?? "请求失败");
-  }
-  return "请求失败";
-}
 
 function normaliseName(value: string) {
   return value.trim().toLowerCase().replace(/\s+/g, "");

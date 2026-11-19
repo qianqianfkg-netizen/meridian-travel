@@ -7,7 +7,6 @@ import {
   Loader2,
   PlugZap,
   RotateCcw,
-  Settings2,
   Shield,
   Sparkles,
   X,

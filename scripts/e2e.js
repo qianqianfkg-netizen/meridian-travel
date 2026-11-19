@@ -156,7 +156,7 @@ async function main() {
     const page = await context.newPage();
     await page.goto(`${BASE}/globe`, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(
-      () => Boolean(window.__GLOBE_MAP__) && window.__GLOBE_DEBUG__?.buckets.length === 8,
+      () => Boolean(window.__GLOBE_MAP__) && window.__GLOBE_DEBUG__?.buckets.length === 6,
       null,
       { timeout: 30000 },
     );
@@ -177,10 +177,10 @@ async function main() {
     );
     await page.waitForTimeout(800);
     const albums = await page.locator(".globe-album-marker").count();
-    record("globe splits district albums", albums >= 3, `albums=${albums}`);
+    record("globe splits city albums", albums >= 3, `albums=${albums}`);
 
     await page
-      .locator('.globe-album-marker[aria-label^="区域相册 伊斯坦布尔 · 法提赫区"]')
+      .locator('.globe-album-marker[aria-label^="区域相册 伊斯坦布尔 ·"]')
       .click({ force: true });
     await page.waitForFunction(
       () =>
@@ -195,7 +195,7 @@ async function main() {
     const drawerText = (await drawer.textContent()) ?? "";
     record(
       "globe drawer opens",
-      drawerText.includes("法提赫区") && drawerText.includes("4 张照片"),
+      drawerText.includes("伊斯坦布尔") && drawerText.includes("4 张照片"),
       drawerText.replace(/\s+/g, " ").slice(0, 70),
     );
     const drawerImgs = await drawer.locator('[data-testid="album-photo"]').count();
@@ -220,8 +220,11 @@ async function main() {
     await page
       .getByTestId("globe-import-overlay")
       .waitFor({ state: "hidden", timeout: 120000 });
+    // 3 images in: 2 with GPS + 1 GPS-less camera frame. The camera frame is
+    // absorbed into the neighbouring Kyoto anchor (same city, within ±4h), so
+    // all 3 land in the album instead of being parked in the unplaced panel.
     await page.waitForFunction(
-      () => window.__GLOBE_DEBUG__?.photos === 2,
+      () => window.__GLOBE_DEBUG__?.photos === 3,
       null,
       { timeout: 30000 },
     );
@@ -230,7 +233,7 @@ async function main() {
     const framesText = (await page.getByTestId("globe-frame-count").textContent()) ?? "";
     record(
       "local import",
-      framesText.trim().startsWith("2") &&
+      framesText.trim().startsWith("3") &&
         status.includes("已扫描 3 张") &&
         status.includes("成功定位 2 张"),
       `${framesText.trim()} · ${status.replace(/\s+/g, " ")}`,
@@ -238,7 +241,7 @@ async function main() {
     await page.screenshot({ path: "screenshots/e2e-globe-import.png" });
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.waitForFunction(
-      () => window.__GLOBE_DEBUG__?.photos === 2,
+      () => window.__GLOBE_DEBUG__?.photos === 3,
       null,
       { timeout: 30000 },
     );
@@ -246,7 +249,7 @@ async function main() {
     const persisted = (await page.getByTestId("globe-frame-count").textContent()) ?? "";
     record(
       "import persists in IndexedDB",
-      persisted.trim().startsWith("2"),
+      persisted.trim().startsWith("3"),
       persisted.trim(),
     );
     await page.close();

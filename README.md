@@ -2,7 +2,9 @@
 
 一个四域联动的旅行工作台：从国家风物志进入，把素材拖成行程，收进行囊，最后把照片放回地球。
 
-视觉上靠近 Linear / Notion：暖白纸张、细边框、克制的留白、深色模式与少量衬线体。技术上坚持 schema-first、免费地图栈、零配置可跑，同时支持真正的 AI 实时生成。
+视觉上靠近《Monocle》/《Kinfolk》的成人旅行特刊：暖白纸张与深墨双主题、细边框、克制的留白、琥珀强调色与自托管 Noto Serif SC 衬线体 — 冷静、有纸张质感，不网红、不炫技。技术上坚持 schema-first、免费地图栈、零配置可跑，同时支持真正的 AI 实时生成。
+
+**当前版本 v1.0.0。** 接手开发的 AI / 工程师请先读 [`AGENTS.md`](AGENTS.md)：里面有美学规范、目录地图、以及三条用线上事故换来的 Vercel Serverless 铁律。版本里程碑见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ## 快速开始
 
@@ -86,10 +88,10 @@ pnpm start
 
 | 路由 | 内容 |
 | --- | --- |
-| `/briefing` | 多国胶囊书架 + 5 宫格国情 / 核心地标图鉴 + 四章深度速写（第一章左文右卡）+ 双时钟 / 汇率 / 禁忌 / 美食 + 原生语音；任意国家 AI 实时生成 |
+| `/briefing` | 多国胶囊书架 + 5 宫格国情 / 核心地标图鉴（固定 4 张单行）+ 四章深度速写（第一章纯文字）+ 双时钟 / 汇率 / 禁忌 / 美食 + 原生语音；任意国家 AI 实时生成 |
 | `/studio` | 双模式原子采集（目的地搜索 / 粘贴攻略拆解）+ 景点深度档案抽屉 + 餐厅正负向口碑标签 + 心愿单 + A/B/C 批量导入 + 多日拖拽时间轴 + MapLibre 路线图；酒店续住继承、Vision OCR |
-| `/journeys` | 行囊画廊、三合一封面选择器（首日首景 / 行程图库 / 本地上传）、载入工作室、删除 |
-| `/globe` | 纯前端地球相册：目录/拖拽导入、EXIF GPS、240px 缩略图、两阶段城市聚类、Supercluster 合并/拆分、相册抽屉与灯箱 |
+| `/journeys` | 行囊画廊、**双写并集（Supabase + localStorage）与跨页实时刷新**、三合一封面选择器（首日首景 / 行程图库 / 本地上传）、载入工作室（`?trip=<id>` 深链）、删除 |
+| `/globe` | 纯前端地球相册：目录/拖拽导入、**EXIF 多级提取**、240px 缩略图、**城市级聚类 + 二分法逆地理编码**、Supercluster 合并/拆分、相册抽屉与灯箱 |
 
 ## 技术栈
 
@@ -115,9 +117,9 @@ pnpm start
 cp .env.example .env.local
 # 必需（启用实时 AI）
 LLM_API_KEY=
-LLM_BASE_URL=https://api.openai.com/v1
-LLM_MODEL=gpt-4o-mini
-LLM_VISION_MODEL=gpt-4o-mini
+LLM_BASE_URL=https://api.deepseek.com/v1
+LLM_MODEL=deepseek-chat
+LLM_VISION_MODEL=
 
 # 可选（先联网检索，再交给模型）
 TAVILY_API_KEY=
@@ -126,6 +128,8 @@ TAVILY_API_KEY=
 APP_ACCESS_PASSCODE=
 API_RATE_LIMIT_PER_MIN=20
 ```
+
+完整清单（含 Supabase、Vision 独立端点、运行时开关）见 [`.env.example`](.env.example)，只写变量名与注释、**不含任何真实密钥**。
 
 也可以点击顶栏右侧的 **AI 状态灯**，在弹窗里直接填写 `Base URL / API Key / Model / Vision Model / Tavily Key`，点「保存并测试」立即验证。这份 **BYOK 配置会存进浏览器 localStorage**，并通过 `x-meridian-ai-*` 请求头随每次 AI 调用透传；服务端同时缓存到可写数据目录的 `ai-runtime.json`（本地 `<cwd>/.data`，Vercel 等 Serverless 为 `/tmp/.data`，权限 `0600`）。解析优先级为 **请求头 > 服务端缓存 > 环境变量**，所以 Vercel 冷启动不会丢配置；点「清除本机配置」会同时清空浏览器与服务端缓存并回退环境变量。填入 DeepSeek 端点（`api.deepseek.com`）时，模型默认推荐 `deepseek-chat`。
 
@@ -147,6 +151,14 @@ API_RATE_LIMIT_PER_MIN=20
 
 所有输出都经过 zod 校验；配置了 Key 但模型返回非法 JSON 时，会做一次严格修复重试，仍然失败则返回 502，不会静默伪装成 AI 成功。
 
+### 与 DeepSeek / 思考模型共存的三条硬规则
+
+线上踩过三次坑，已固化成代码约束，详见 [`AGENTS.md`](AGENTS.md) 第三节「铁律 C」：
+
+1. **不发 `response_format: { type: "json_object" }`**。DeepSeek 在复杂嵌套 schema 下会因此返回空 `content` 或 `finish_reason: length`。改为 Prompt 引导 `ensureJsonInstruction()` + `extractAndParseJson()` 宽容提取（剥代码围栏 / 截取首个 `{` 到末个 `}`）。
+2. **处理 reasoning 失控**。思考模型会把整个 `max_tokens` 烧在 `reasoning_content` 上，`content` 为空。名字命中 `deepseek-reasoner|deepseek-flash|r1|thinking` 时自动映射回 `deepseek-chat`（除非 `LLM_ALLOW_REASONING=1`）；运行时检测到 `reasoningRunaway` 绝不解析半截英文草稿，直接降级重试。
+3. **保持 `normalizeJsonRoot` 宽容**。模型有时给顶层 Object、有时给 Array，归一化逻辑删掉就会重现 `Expected object, received array` 事故。
+
 ## 模块二：国家风物志 `/briefing`
 
 ### 数据契约
@@ -155,13 +167,13 @@ API_RATE_LIMIT_PER_MIN=20
 
 - `countryName / countryCode / nameEn / timezone（Intl 运行时校验）/ currencyCode / exchangeRateToCNY`
 - `religion`：主要宗教、派别与比例；无单一主导宗教时必须给出构成
-- `geography`：板块/地缘区位、地形骨架一句话、经纬范围、首都坐标、东/南/西/北四邻、面积、人口、最高点 / 最低点、核心河流与山脉、气候带，用于 `GeographyMapCard` 地形图卡
+- `geography`：板块/地缘区位、地形骨架一句话、经纬范围、首都坐标、东/南/西/北四邻、面积、人口、最高点 / 最低点、核心河流与山脉、气候带；当前仅用于首都定位与章节文案，**地图卡已移除**
 - `heroStats`：恰好 4 项 `{ label, value, detail }`，加上独立的 `religion` 卡片组成 Hero 5 宫格
 - `practicalInfo`：签证、插座电压、小费、紧急电话
 - `customsAndTaboos`：4–6 条可执行禁忌
 - `signatureFoods`：4–6 种传统美食与风味描述
 - `image / imageCredit`：Wikimedia Commons 实景图与署名
-- `iconicHighlights`：4–6 个核心地标，含 `name / nameEn / city / oneLiner / imageUrl / coordinates`，可「带着它去造物台」
+- `iconicHighlights`：核心地标（模型可给 4–6 个，界面固定取前 4 个），含 `name / nameEn / city / oneLiner / imageUrl / coordinates`，可「带着它去造物台」
 - `deepDive.geographyAndEndowment / currentStatus / historicalEvolution / futureOutlook`：四章长文，支持 `\n\n` 段落
 
 `deepDive` 保持三段核心字段，不额外拆 Schema；风俗与美食、Hero 指标与配图作为外层字段。
@@ -188,14 +200,14 @@ API_RATE_LIMIT_PER_MIN=20
 
 ### 前端体验
 
-页面动线：**Hero 5 宫格 → 旅行实时工具箱 → 四章深度速写（第一章为左文右卡）→ 初见山河 · 核心地标 → 新建行程收尾**。
+页面动线：**Hero 5 宫格 → 旅行实时工具箱 → 四章深度速写（第一章纯文字）→ 初见山河 · 核心地标 → 新建行程收尾**。
 
 - **展示字体**：`app/fonts.css` 自托管 Noto Serif SC 600 / 700 / 900，绑定 `--font-display-serif`；主标题、Hero 国家名、工具箱 / 深度速写栏目标题与章节标题统一使用 `font-display-serif`，且章节字号严格小于栏目标题，彻底移除中文伪斜体。「子午线」以琥珀底色强调。
 - **多国胶囊栏**：切换、移除（至少保留 1 个）、搜索添加、生成进度文案、`localStorage` 持久化；`dossierCountries` 支持「占位胶囊」，后台补齐后自动替换为可读档案。
 - **Hero 大图 + 5 宫格**：10 国全部使用 Wikimedia Commons 真实风光 / 地标，多层暗色渐变保证白字；GDP / 人口 / 支柱 / 社会指标 + 🕌 宗教信仰及比例，桌面 `md:grid-cols-5`。宗教卡片只保留占比超过 1/3 的群体，避免罗列小众教派。
 - **实时工具箱**：`Intl.DateTimeFormat` 每秒双时钟 + 时差 + 日夜状态；`/api/fx` 双向汇率联动 + 100/500/1000 面额速查；行前速查、禁忌胶囊、美食图鉴。
-- **四章深度阅读**：01 山川与疆域采用 `lg:grid-cols-12` 左文右卡（左 7 列正文、右 5 列 `GeographyMapCard` 轻量交互地形视窗：MapLibre GL + 免 Key Esri Shaded Relief、暖棕 sepia 滤镜、默认锁定滚轮/拖拽、右上「自由探索」解锁、四邻中文毛玻璃标签、首都与 2–3 个地形点中文气泡、经纬度 / 地势图注）→ 02 当下镜像 → 03 历史回响 → 04 未来十字路口；左侧目录 4 章锚点，正文 `w-full` + `text-justify leading-[1.9]`；`speechSynthesis` 中文朗读包含全部四章。
-- **初见山河 · 核心地标**：4–6 张 4:3 杂志海报卡，一图一 city 一 `oneLiner`；图片失败回退带地标剪影的 SVG；右上角「➕ 带着它去造物台」会把地标作为 Day 1 种子（含真实坐标）带入 Studio 时间轴。
+- **四章深度阅读**：01 山川与疆域（**纯文字排版，无地图组件**，容器 `data-testid="geography-prose"`）→ 02 当下镜像 → 03 历史回响 → 04 未来十字路口；左侧目录 4 章锚点，正文 `w-full` + `text-justify leading-[1.9]`；`speechSynthesis` 中文朗读包含全部四章。
+- **初见山河 · 核心地标**：**严格 4 张单行** 4:3 杂志海报卡（`grid-cols-2 lg:grid-cols-4`），一图一 city 一 `oneLiner`；图片走 `SafeImage` 多级兜底（主图 → Wikimedia 备用 → 11 张固定 curated Unsplash 池 → 本地 SVG 剪影海报）；右上角「➕ 带着它去造物台」会把地标作为 Day 1 种子（含真实坐标）带入 Studio 时间轴。
 - **单国 / 多国建行程弹窗**：顶部与文末双入口；单国默认当前国家，多国以当前国家为锁定第一站，支持输入国家名、回车添加、缓存国家小字胶囊一键加入。确认后立即跳转 `/studio`，不等待补档。
 - **后台静默补档**：`ensureDossierCountry()` 先挂占位 Dossiers，`syncDossierCountries()` 异步 `POST /api/briefing`，`addBriefing({ activate: false })` 回填且不抢当前阅读国家；失败自动移除占位。
 - **跨域交接**：`useTripStore.beginTripFromBriefing({ primaryCountry, countries, mode })` 写入一次性 handoff，`/studio` 生成未保存的多国草稿；URL 自动清理，交接数据用后即焚。
@@ -353,6 +365,10 @@ node scripts/e2e-atoms.js          # 62 项：完整模块三验收（含上述�
 
 ### 我的行囊 `/journeys`
 
+**双写 + 并集**（v1.0.0 修复的核心问题）：Studio 保存行程时同时写服务端（Supabase `trip_projects`，形状 `{ id, data, updated_at }`，失败回退 `.data/trips.json`）与浏览器 `localStorage["meridian:trips:local:v1"]`，并派发 `window` 事件 `meridian:trips-updated`。行囊读取时用 `mergeTrips(remote, local)` 做 **按 id 并集、`updatedAt` 新者胜** —— **Supabase 返回 `[]`、报错或 RLS 拦截时，本地行程绝不会消失**。
+
+- 跨页实时刷新：监听 `meridian:trips-updated`、`window.focus`、`storage`（过滤 `meridian:trips:local:v1` 与旧版 `meridian:studio:last-trip:v1`）、`visibilitychange`。
+- 卡片「载入工作台」深链到 `/studio?trip=<id>`；服务端没命中时客户端会从本地镜像水合（toast「已从浏览器缓存载入行程」），只有两边都没有才回退京都演示。
 - 画廊支持「全部 / 规划中 (`planning`) / 已完成 (`completed`)」筛选；卡片展示封面、标题、目的地、日期跨度、总天数、景点/餐厅/酒店统计。
 - 每张卡片可以：载入工作台继续编辑、打开只读行程单、切换状态、更换封面、删除（二次确认；删除后 API 返回 404）。
 - 只读行程单为沉浸式逐日视图，支持 `window.print()` 打印样式与系统分享 / 复制分享链接；`/journeys?preview=<tripId>` 可直接深链打开。
@@ -420,51 +436,62 @@ node scripts/e2e-studio-journeys.js   # 53 项模块四验收
 3. 若未配置、超时或服务端异常：自动回退浏览器内 tesseract.js，并在界面明确提示「本地离线 OCR 兜底」。
 4. 所有字段可手工修正；粘贴文本与手动录入始终离线可用。
 
-## 模块五：地球相册 `/globe`（校准版）
+## 模块五：地球相册 `/globe`（v1.0.0 城市级）
 
-`/globe` 是纯前端照片域，**不读取** `localStorage["terramind:trips:v1"]`，不导入 `useTripStore`，也不调用任何 `/api/trips` 接口。即使书架里没有任何国家或行程，只要选择一个本地照片目录，就能独立生成全球足迹。
+`/globe` 是纯前端照片域，**不读取** `localStorage["terramind:trips:v1"]`，不导入 `useTripStore`，也不调用任何 `/api/trips` 接口。即使书架里没有任何国家或行程，只要选择一个本地照片目录，就能独立生成全球足迹。照片**永不上传服务器**。
 
 ### 本地导入与 IndexedDB
 
 - 三种入口：`<input webkitdirectory>` 文件夹、`window.showDirectoryPicker` 系统文件夹、多选照片 / 把目录直接拖进画布。
 - 支持 JPG / JPEG / PNG / WEBP / HEIC；自动忽略隐藏文件、`__MACOSX`、`Thumbs.db`、`desktop.ini`。
-- `exifr` 并发解析 GPS、`DateTimeOriginal`（缺失时回退文件 `lastModified`）与相机信息；无 GPS 照片优雅跳过并计数。
-- 顶部状态胶囊实时显示「📸 已扫描 X 张 · 📍 成功定位 Y 张 · ⚪ 忽略无定位 Z 张」，并提供新增 / 更新 / 跳过 / 失败统计。
-- **两步分离扫描**：第一步每个文件只读 `file.slice(0, 64KB)` 提取 EXIF GPS / 拍摄时间，无 GPS 直接丢弃，绝不解码像素；第二步才对有坐标的照片生成缩略图。
-- 缩略图生成使用严格的 **6 并发队列**，每批结束 `requestAnimationFrame` 让出主线程，进度条与 3D 地球旋转不卡顿；`ImageBitmap.close()` / `URL.revokeObjectURL()` / Canvas backing store 均在 finally 中主动释放。
-- 每张有坐标的照片生成 **240×240 / WebP quality 0.72** 缩略图；1280px 预览按“每个行政区前 8 张代表图”生成，并设 512 张全局硬预算，其余照片仅在会话内灯箱读取原始 `File`，避免数千张大图写爆 IndexedDB 配额。
-- 解码时通过 `createImageBitmap` 的 `resizeWidth/Height` 直接生成小位图（缩略图最长边 720，预览最长边 1280），避免 6 张 50MP 照片的 RGBA 原始像素同时驻留内存；相册抽屉首屏只渲染 120 张，超出部分按需“加载更多”。
+- **EXIF 多级提取**（`lib/globe/exif.ts`）：先 `exifr.gps(file)` 快扫，再按 `EXIF_SCAN_WINDOWS = [64 KB, 512 KB]` **自切片渐进扫窗**（`file.slice()` → `Uint8Array` → `exifr.parse(buffer, DEEP_PARSE_OPTIONS)`），第一个拿到坐标或元数据的窗口即停；取 `GPSLatitude / GPSLongitude` 并 `dmsToDecimal()` 转十进制（S / W 取负）；`validCoords()` 拒绝 `|lat| > 90`、`|lng| > 180` 与 null island。
+- **关键坑**：不要相信 `chunked` 这个选项名。exifr 的增量 Blob reader 只读 `firstChunkSize`（浏览器 64KB），遇到 COM 填充会提前收手，把 72KB 之后的 GPS 整段漏掉；而 `chunked: false` 的语义恰好相反（"do not read beyond firstChunkSize"），照抄会制造同一个 bug。正确做法是自己切片，把有界 buffer 交给 exifr，内存上界由窗口决定而非文件大小。
+- 时间戳优先级 `DateTimeOriginal → CreateDate → ModifyDate → file.lastModified`，配合「本地时区偏移」保持相机墙钟，不因时区把照片挪到前后一天。
+- 顶部状态胶囊实时显示「📸 已扫描 X 张 · 📍 成功定位 Y 张 · ⚪ 待落位 Z 张」，并提供新增 / 更新 / 跳过 / 失败统计。
+- 缩略图生成使用严格的 **6 并发队列**，每批结束 `requestAnimationFrame` 让出主线程；`ImageBitmap.close()` / `URL.revokeObjectURL()` / Canvas backing store 均在 finally 中主动释放。
+- 每张照片生成 **240×240 / WebP quality 0.72** 缩略图；1280px 预览按「每个城市前 8 张代表图」生成，并设 512 张全局硬预算，其余照片仅在会话内灯箱读取原始 `File`。
+- 解码时通过 `createImageBitmap` 的 `resizeWidth/Height` 直接生成小位图（缩略图最长边 720，预览最长边 1280），避免 6 张 50MP 照片的 RGBA 原始像素同时驻留内存；相册抽屉首屏只渲染 120 张，超出按需「加载更多」。
 - 所有键统一使用 `terramind:globe:v1:` 前缀；刷新或下次打开直接从 IndexedDB 秒开恢复，无需重新选择文件夹。
 - 指纹 = 文件名 + 大小 + 修改时间；重复导入只更新，不会产生重复气泡。
-- 「🔄 追加/更新文件夹」增量合并；「🗑️ 清空本地足迹缓存」需二次确认，只删除 `terramind:globe:v1:` 命名空间，绝不触碰其他域。
+- 「🔄 追加/更新文件夹」增量合并；「♻️ 重扫全部照片」= 清地名缓存 + 清待落位 + 重新 `extractPhotoMeta`；「🗑️ 清空本地足迹缓存」需二次确认，只删除 `terramind:globe:v1:` 命名空间。
 
-### 两阶段「城市 · 行政区」聚类
+### 城市级收敛与中英切换
 
-1. **本地空间网格预聚类**：先按约 12–15 km 经纬网格把成百上千张照片收敛为少量 `SpatialCluster` 中心点。
-2. **三层逆地理编码**：
-   - 优先查内置全球旅行城市/行政区字典（含中国主要城市行政区、伊斯坦布尔法提赫/贝伊奥卢、格雷梅、吴哥、内罗毕、摩尔曼斯克、捷里别尔卡、东京新宿/涩谷、京都东山/中京、巴黎、罗马、雷克雅未克等），命中时 0 ms 返回中文「城市 · 行政区」。
-   - 未命中时调用 BigDataCloud（`localityLanguage=zh`）或 Nominatim，单请求 2 s 超时、最多 3 个并发；每个空间簇最多一次在线反查。
-   - 断网且未命中字典时，格式化为「北纬 68.9° · 东经 33.0° 区域」，绝不中断。
-   - 字典命中会逐张照片细化行政区，因此相距 3 km 的法提赫与贝伊奥卢、或京都东山区与中京区不会被粗网格错误合并。
-3. 同一「国家 · 城市 · 行政区」的照片合并为 `AlbumBucket`，按拍摄时间排序，取第一张照片缩略图作为封面。
+- 精度固定到 **City + Country**，`normalizedPlace()` 强制清空 district，消灭「塞拉耶佛 · 旧格拉德」这类区县级噪音。
+- 顶部 EN / 中文 开关（`data-testid` 为 `globe-lang-en` / `globe-lang-zh`）：英文模式 BigDataCloud 用 `localityLanguage=en`、Nominatim 用 `accept-language=en`；中文模式反向。
+- 语言偏好存 IndexedDB（`lib/globe/prefs.ts`），**不写 localStorage** —— `scripts/e2e-globe.js` 有一条静态隔离断言禁止 `app/globe` / `components/globe` / `lib/globe` 出现 `localStorage`。
+
+### 二分法逆地理编码
+
+1. 按拍摄时间排序，每 **8 小时**（`PROBE_HOURS`）或每个自然日打一个「探针」查地名。
+2. `propagate(lo, hi, placeLo)` 二分填充：两端距离 ≤ 25km（`SAME_CITY_KM`）直接复制城市、**0 次额外请求**；否则查 `hi`，同城（≤ 35km `CITY_MERGE_KM`）就填满整段，跨城则递归 `mid`。
+3. 效果：跨 6 城的 200 张照片，通常只需 3–6 次请求，而不是 200 次。
+4. 双源 BigDataCloud → Nominatim，单请求 4s 超时，Nominatim 之间强制 400ms 间隔；0.1°（约 11km）网格 + 按语言分键的 IndexedDB 缓存，重复打开秒开。
+5. **GPS 落位与查地名彻底解耦**：地名接口全挂 / 断网，照片依然在，标签退化为 `12.35°N, 45.68°W` 之类的坐标串，绝不丢照片。
+
+### 无 GPS 相机照吸附
+
+- 双端都有 GPS 且同城、跨度 ≤ 24h → 同城夹逼，`placement = "auto-day"`。
+- 距最近 GPS 锚点 ±4h 内 → 吸附到该锚点城市，`placement = "auto-day"`。
+- 其余按自然日分组，同日且间隔 ≤ 6h 聚成**待指定簇**（`data-testid="unplaced-clusters-panel"`），人工输入城市批量赋城后 `placement = "time-cluster"`。锚点计算必须排除演示照片，否则 24 张演示帧会吞掉真实照片。
 
 ### 3D 地球与缩放合并/拆分
 
 - MapLibre GL 5 `projection: { type: "globe" }`，Esri World Imagery + 本地 `public/geo/ne-110m-countries.geojson`（Natural Earth 暗色国界）+ 运行时经纬网 + 本地 NASA Blue Marble 离线兜底；完全不依赖 CARTO。
 - 「🛰️ 卫星地球 / 🌑 极夜暗黑地球」样式切换；「🌐 自动缓慢自转」在鼠标/触控/滚轮交互时暂停，2.4 s 后恢复。
-- 低 Zoom（< 4.5）：Supercluster 把相邻行政区合并为聚合相册卡片，展示首图封面、聚合标题（如「土耳其 · 3 个区域」「俄罗斯北极圈 · 2 个区域」）与照片总数角标；点击平滑 `flyTo` 拆分。
-- 高 Zoom（≥ 4.5）：拆成每个行政区的「拍立得首图封面 + 照片数量角标 + 毛玻璃城市/行政区标签」；相距很近的区（如格雷梅/乌奇希萨尔、京都东山/中京）会自动纵向错位，避免标签重叠。
+- 低 Zoom（< 4.5）：Supercluster 把相邻城市合并为聚合相册卡片；点击平滑 `flyTo` 拆分。
+- 高 Zoom（≥ 4.5）：拆成每座城市的「拍立得首图封面 + 照片数量角标 + 毛玻璃城市标签」；相距很近的城市会自动纵向错位，避免标签重叠。
 
 ### 区域相册抽屉与灯箱
 
-- 点击行政区封面，地球把该点偏左居中，右侧滑出毛玻璃「区域相册抽屉」。
-- 抽屉头部展示国家 · 城市 · 行政区、照片总数、拍摄日期跨度（如 `2026.02.20 – 2026.02.22`）与子地点筛选胶囊；照片墙网格显示拍摄时间与文件名，支持时间正序/倒序。
-- 点击照片进入全屏灯箱：`← / →` 切换、`ESC` 关闭，展示拍摄时间、精确经纬度、所属行政区、相机与尺寸。
+- 点击城市封面，地球把该点偏左居中，右侧滑出毛玻璃「区域相册抽屉」。
+- 抽屉头部展示国家 · 城市、照片总数、拍摄日期跨度（如 `2026.02.20 – 2026.02.22`）；照片墙网格显示拍摄时间与文件名，支持时间正序/倒序。
+- 点击照片进入全屏灯箱：`← / →` 切换、`ESC` 关闭，展示拍摄时间、精确经纬度、所属城市、相机与尺寸，并标注落位来源（GPS / 同日推断 / 时间簇）。
 - 当前会话持有原始 `File` 时直接渲染原图画质；刷新后跨会话则读取 IndexedDB 中的本地高清预览。
 
 ### 演示足迹
 
-- 顶部「✨ 演示足迹」内置 **24 张**横跨 8 个城市/行政区（俄罗斯摩尔曼斯克·列宁区、捷里别尔卡、土耳其伊斯坦布尔·法提赫区、卡帕多奇亚·格雷梅/乌奇希萨尔、柬埔寨暹粒·吴哥古迹区、肯尼亚内罗毕·韦斯特兰兹区、日本东京·新宿区）的示例帧。
+- 顶部「✨ 演示足迹」内置 **24 张**横跨 6 座城市的示例帧（摩尔曼斯克、卡帕多奇亚、伊斯坦布尔、东京、内罗毕、暹粒）。
 - 所有示例图都是本地生成的 SVG 旅行海报（data URL），因此断网也能完整体验「缩小合并 → 放大拆分 → 点击封面铺开照片墙 → 灯箱」的完整链路，且不写入 IndexedDB、不访问服务器。
 
 ## 模块六：内测口令锁 / 限流 / 部署收官
@@ -560,20 +587,26 @@ Cookie 里存的是口令的 SHA-256 派生令牌，不是口令明文；口令�
 app/                        路由、API、全局样式
 middleware.ts               Edge 内测口令门禁（未设置 APP_ACCESS_PASSCODE 时 100% 放行）
 components/auth/            毛玻璃口令弹窗 + 全局 fetch 拦截 / 解锁后自动重试
-components/briefing/        胶囊栏、核心地标图鉴、四章阅读器、地形图卡、单国/多国弹窗、主页面
+components/briefing/        胶囊栏、核心地标图鉴（4 张单行）、四章纯文字阅读器、单国/多国弹窗、主页面
 components/                  studio / journeys / globe / providers / ui
 lib/briefings.ts             10 国离线档案、国旗 / 货币 / 封面辅助
-lib/briefing-extras.ts       10 国宗教 / 地理章 / 地标图鉴 / 疆域档案数据
+lib/briefing-extras.ts       10 国宗教 / 地理章正文 / 地标图鉴数据
 lib/briefing-highlight-coords.ts  核心地标真实坐标（Studio 种子）
 lib/briefing-trip.ts         风物志 → 工作室草稿构造
 lib/briefing-sync.ts         多国联游后台静默补档（Dossiers）
+lib/trips-local.ts           行囊浏览器镜像：localStorage 并集合并 + meridian:trips-updated 事件
+lib/image-fallbacks.ts       11 张固定 Unsplash 兜底池 + 确定性轮换
+components/ui/safe-image.tsx 多级图片兜底（onError 前进 + 2.5s 挂起超时）
 components/studio/atom-*.tsx 原子素材库 / 封面 / 抽屉 / 手动补全弹窗
 lib/atoms/archive.ts         4 国 61 张离线精品原子档案
 lib/atoms/atom-utils.ts      atom ↔ GeoEntity 投影、图片与排序辅助
 lib/atoms/cover.ts           内建 SVG 艺术封面生成器
-lib/globe/photo-scanner.ts   64KB 头扫描、6 并发缩略图 + rAF、代表预览、指纹
-lib/globe/offline-places.ts  全球旅行城市/行政区离线字典 + 经纬度兜底
-lib/globe/city-clustering.ts 两阶段聚类、三层逆地理编码、Supercluster 索引
+lib/globe/exif.ts            EXIF 多级 GPS 提取、坐标校验、拍摄时间与本地时区偏移
+lib/globe/photo-scanner.ts   头窗 EXIF 分诊、6 并发缩略图 + rAF、代表预览、指纹
+lib/globe/prefs.ts           相册偏好（EN / 中文）存 IndexedDB，绕开 e2e 的 localStorage 隔离断言
+lib/globe/place-cache.ts     0.1° 网格 + 按语言分键的地名缓存（IndexedDB）
+components/globe/unplaced-clusters-panel.tsx 无 GPS 相机照的待指定城市批量落位面板
+lib/globe/city-clustering.ts 城市级聚类、二分法探针逆地理编码、无 GPS 时间簇吸附
 lib/globe/globe-storage.ts   terramind:globe:v1 命名空间 / IndexedDB 读写
 lib/globe/demo-photos.ts     24 张本地生成演示足迹
 lib/globe/format.ts          拍摄时间 / 坐标 / 文件大小格式化
@@ -605,7 +638,9 @@ scripts/e2e-all.js           全套聚合；开始与结束都恢复 17 节点�
 scripts/fixtures/trips.seed.json  规范种子快照（3 段行程 / 京都 17 节点）
 scripts/make-globe-fixtures.js  生成带真实 EXIF GPS 的 JPEG 验收样张
 vercel.json                  /api/**/* maxDuration 60（Hobby 上限）
-.env.example                 分类注释的完整环境变量模板
+AGENTS.md                    AI 交接文档：美学规范 / 模块地图 / 三条 Serverless 铁律 / 双写同步 / 地球算法
+CHANGELOG.md                 版本里程碑
+.env.example                 分类注释的完整环境变量模板（无任何真实密钥）
 ```
 
 ## 验证
@@ -621,23 +656,29 @@ pnpm e2e:all      # 只跑全部 E2E
 
 # 或逐个跑（另开终端）
 node scripts/e2e.js                   # 21 项基线回归
-node scripts/e2e-briefing.js          # 81 项模块二验收（宗教 5 宫格 / 地标图鉴 / 四章左文右卡 / 种子交接 / 字体 / 10 国实景 / 单国+多国弹窗 / 后台补档 / 图片兜底 / 时钟 / 汇率 / 朗读 / Globe）
+node scripts/e2e-briefing.js          # 模块二验收（宗教 5 宫格 / 4 张地标图鉴 / 四章纯文字 / 种子交接 / 字体 / 10 国实景 / 单国+多国弹窗 / 后台补档 / 图片兜底 / 时钟 / 汇率 / 朗读 / Globe）
 node scripts/e2e-atoms.js             # 43 项模块三验收（采集 / 拆解 / 抽屉 / 标签 / 心愿单 / 批量导入 / 缓存）
 node scripts/e2e-studio-scope.js      # 14 项素材库作用域 / 输入框 / 三级粒度 API
 node scripts/e2e-studio-journeys.js   # 53 项模块四验收（字体 / 酒店继承 / 拖拽 / 车程 / 日负荷 / OCR / 地图 / 行囊 / 封面）
-node scripts/e2e-globe.js             # 40 项模块五验收（64KB EXIF / 代表预览上限 / 聚类 / 合并拆分 / 抽屉 / 灯箱 / IndexedDB / 离线兜底 / 移动端）
+node scripts/e2e-globe.js             # 模块五验收（渐进窗口 EXIF / 代表预览上限 / 聚类 / 合并拆分 / 抽屉 / 灯箱 / IndexedDB / 离线兜底 / 移动端）—— 断言正在从「城市 · 行政区」迁移到城市级，当前会红，见下方说明
 node scripts/e2e-ai.js                # 21 项 AI / Vision / 新国家实景+汇率增强 / 回退 / 地图测试
 node scripts/e2e-security.js          # 30 项模块六验收（口令拦截 / Cookie / 自动重试 / 限流 429）
-# 合计 286 项
+# 合计约 286 项
 ```
 
 `pnpm e2e:all` 会先把 [`scripts/fixtures/trips.seed.json`](scripts/fixtures/trips.seed.json) 复制回 `.data/trips.json`，再按「基线 → 模块二 → 模块三 → 模块四 → 模块五 → AI → 模块六」顺序运行；无论中间某个套件失败还是被杀，`finally` 都会再次恢复种子并校验京都行程恰好 **17 个节点**，不会污染下一次测试或演示环境。
 
 `scripts/e2e-security.js` 会在 `3101` 端口临时拉起一个带 `APP_ACCESS_PASSCODE` 的生产实例（不打扰 3000 端口），验证：未启用口令时 AI 接口零拦截、启用后 401 精确文案、`x-access-passcode` 请求头、30 天 `HttpOnly` Cookie 流转、行程写入/删除的解锁与拦截、远程 IP 第 6 次请求返回 429、本地回环放宽，以及浏览器里「🔒 待解锁 → 毛玻璃弹窗 → 错误提示 → 解锁 → 自动重放刚才的 AI 请求 → 🔓 已解锁 → 刷新保持 → 手动锁定」的完整链路。
 
-`scripts/e2e-globe.js` 使用真实带 EXIF GPS 的 JPEG 样张（`scripts/fixtures/globe/`）验证：无 GPS 优雅过滤、两阶段聚类、低 Zoom 合并/高 Zoom 拆分、抽屉筛选与时间排序、灯箱键盘浏览、240×240 IndexedDB 缩略图、刷新自动恢复、重复导入去重、拖拽导入、断网经纬度兜底、样式/自转、清空缓存与移动端布局；并额外用 24 张同行政区照片验证「24 个缩略图 + 仅 8 个代表预览」的配额上限，再构造 EXIF 位于 72KB 之后的 JPEG 证明 64KB 头扫描不会误读/解码它。测试全程拦截外网请求，只有同源资源可访问，因此能证明离线字典与 Blue Marble 兜底路径真实可用。
+> **v1.0.0 已知缺口**：`scripts/e2e-globe.js` 未跟上 `0c2e2d3` 的城市级重构，`pnpm e2e:globe` 会红。两类原因，都不是产品缺陷：
+> 1. **演示足迹口径过期**——脚本首个等待是 `buckets.length === 8`，而 demo 现在是 **24 张 / 6 座城市**，因此直接超时；后续还有一批 `城市 · 行政区` 双段标签断言（「伊斯坦布尔 · 法提赫区」「京都 · 东山区」等）也已不成立，`buckets[].label` 现在只有城市名（`markers[].kind` 才是 album / cluster 的分界）。
+> 2. **离线导入断言本身不可满足**——脚本全程 abort 外网，而导入的京都样张只能靠外部逆地理编码拿到「京都」；断网时产品会如实降级成坐标桶 `34.99°N, 135.78°E`（这正是 5.4 节设计的兜底行为）。实测：3 张 fixture 导入 → `photos=3`、`stats={scanned:3, located:2, ignored:1, added:2}`、`buckets=["34.99°N, 135.78°E"]`、`pending=0`。要让这一段变成城市级真测试，得先给 `/api/geocode` 打桩，属于新增测试基建，不在 v1.0.0 范围内。
+>
+> 修断言时以 `window.__GLOBE_DEBUG__` 的真实输出为准，**不要放宽成恒真断言，也不要用 try/catch 掩盖**。其余六个套件（基线 / 风物志 / 素材库 / 作用域 / 工作室·行囊 / AI / 安全）不受影响，`node scripts/e2e.js` 当前 21/21 通过。
 
-`scripts/e2e-briefing.js` 使用真实浏览器验证 Noto Serif SC 字体加载、10 国内置实景图、宗教信仰 5 宫格、4–6 张核心地标图鉴、四章目录与「左文右卡」MapLibre 地形视窗（免 Key Esri 底图、默认锁定滚轮 / 拖拽、自由探索开关、中文四邻与地形标注）、地标种子进入 Studio Day 1、多国切换与后台补档、双时钟、汇率、章节折叠、正文两端对齐、Web Speech、`/studio` 交接与 localStorage 持久化，并确认 `/globe` 不请求 `/api/trips`，以及远端图片被阻断时回退到本地等高线 SVG 且隐藏图片署名。`scripts/e2e-atoms.js` 覆盖 62 项模块三交互与 API 契约（输入框删空、单国/多国作用域、单点置顶、行政区过滤），并在本地 mock LLM 下验证 `.data/atoms.json` 缓存命中。`scripts/e2e-ai.js` 会自行拉起本机 OpenAI-compatible mock（`scripts/mock-llm.js`），通过 UI 完成配置、真实生成、Vision OCR 与失败回退；并额外验证第 11 个国家（阿根廷）能同时拿到 Wikimedia 实景图、open.er-api.com 当日汇率、合法 IANA 时区与 4 项 heroStats。结束时清除运行时配置与测试缓存。全部脚本都需要本机 Chrome 与 `playwright-core`。
+`scripts/e2e-globe.js` 使用真实带 EXIF GPS 的 JPEG 样张（`scripts/fixtures/globe/`）验证：无 GPS 优雅过滤与时间簇落位、城市级聚类、低 Zoom 合并/高 Zoom 拆分、抽屉筛选与时间排序、灯箱键盘浏览、240×240 IndexedDB 缩略图、刷新自动恢复、重复导入去重、拖拽导入、断网经纬度兜底、样式/自转、清空缓存与移动端布局；并额外用 24 张同行政区照片验证「24 个缩略图 + 仅 8 个代表预览」的配额上限，再构造 EXIF 位于 72KB 之后的 JPEG 证明渐进窗口会加宽到 512KB 把它捞回来。测试全程拦截外网请求，只有同源资源可访问，因此能证明「断网时照片不丢、退化为坐标标签」与 Blue Marble 兜底路径真实可用。
+
+`scripts/e2e-briefing.js` 使用真实浏览器验证 Noto Serif SC 字体加载、10 国内置实景图、宗教信仰 5 宫格、**固定 4 张核心地标图鉴**、四章目录与**第一章纯文字（断言 `geography-map-card` / `geography-maplibre` 均不存在）**、地标种子进入 Studio Day 1、多国切换与后台补档、双时钟、汇率、章节折叠、正文两端对齐、Web Speech、`/studio` 交接与 localStorage 持久化，并确认 `/globe` 不请求 `/api/trips`，以及远端图片被阻断时回退到本地 SVG 剪影海报。`scripts/e2e-atoms.js` 覆盖 62 项模块三交互与 API 契约（输入框删空、单国/多国作用域、单点置顶、行政区过滤），并在本地 mock LLM 下验证 `.data/atoms.json` 缓存命中。`scripts/e2e-ai.js` 会自行拉起本机 OpenAI-compatible mock（`scripts/mock-llm.js`），通过 UI 完成配置、真实生成、Vision OCR 与失败回退；并额外验证第 11 个国家（阿根廷）能同时拿到 Wikimedia 实景图、open.er-api.com 当日汇率、合法 IANA 时区与 4 项 heroStats。结束时清除运行时配置与测试缓存。全部脚本都需要本机 Chrome 与 `playwright-core`。
 
 ## 素材署名
 

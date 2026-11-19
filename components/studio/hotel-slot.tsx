@@ -4,7 +4,6 @@ import * as React from "react";
 import {
   BedDouble,
   CalendarClock,
-  Check,
   ChevronDown,
   Loader2,
   MapPin,

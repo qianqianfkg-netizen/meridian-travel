@@ -42,13 +42,6 @@ export const BRIEFING_EXTRAS: Record<string, BriefingExtra> = {
       coreRivers: ["信浓川", "利根川"],
       coreRanges: ["日本阿尔卑斯", "富士山"],
       climateZones: ["温带季风", "亚寒带（北海道）", "亚热带（冲绳）"],
-      features: [
-        { label: "富士山", kind: "mountain", x: 47, y: 54 },
-        { label: "日本阿尔卑斯", kind: "mountain", x: 54, y: 46 },
-        { label: "关东平原", kind: "plain", x: 62, y: 54 },
-        { label: "濑户内海", kind: "sea", x: 38, y: 62 },
-        { label: "日本海", kind: "sea", x: 25, y: 44 },
-      ],
     },
     iconicHighlights: [
       {
@@ -111,14 +104,6 @@ export const BRIEFING_EXTRAS: Record<string, BriefingExtra> = {
       coreRivers: ["幼发拉底河", "底格里斯河", "克孜勒河"],
       coreRanges: ["托罗斯山脉", "庞廷山脉"],
       climateZones: ["地中海气候", "大陆性高原气候", "黑海沿岸湿润气候"],
-      features: [
-        { label: "安纳托利亚高原", kind: "plateau", x: 52, y: 55 },
-        { label: "托罗斯山脉", kind: "mountain", x: 55, y: 76 },
-        { label: "本都山脉", kind: "mountain", x: 58, y: 28 },
-        { label: "博斯普鲁斯海峡", kind: "sea", x: 20, y: 42 },
-        { label: "幼发拉底河", kind: "river", x: 78, y: 58 },
-        { label: "卡帕多奇亚", kind: "mountain", x: 48, y: 52 },
-      ],
     },
     iconicHighlights: [
       {
@@ -181,13 +166,6 @@ export const BRIEFING_EXTRAS: Record<string, BriefingExtra> = {
       coreRivers: ["湄公河", "洞里萨河"],
       coreRanges: ["豆蔻山脉", "象山山脉"],
       climateZones: ["热带季风气候"],
-      features: [
-        { label: "湄公河", kind: "river", x: 56, y: 52 },
-        { label: "洞里萨湖", kind: "lake", x: 40, y: 55 },
-        { label: "豆蔻山脉", kind: "mountain", x: 20, y: 72 },
-        { label: "扁担山脉", kind: "mountain", x: 55, y: 24 },
-        { label: "泰国湾", kind: "sea", x: 48, y: 92 },
-      ],
     },
     iconicHighlights: [
       {
@@ -250,13 +228,6 @@ export const BRIEFING_EXTRAS: Record<string, BriefingExtra> = {
       coreRivers: ["塔纳河", "阿西河"],
       coreRanges: ["肯尼亚山", "阿伯德尔山脉"],
       climateZones: ["热带草原气候", "高原山地气候", "热带干旱气候"],
-      features: [
-        { label: "东非大裂谷", kind: "plateau", x: 42, y: 48 },
-        { label: "肯尼亚山", kind: "mountain", x: 56, y: 44 },
-        { label: "图尔卡纳湖", kind: "lake", x: 36, y: 22 },
-        { label: "维多利亚湖", kind: "lake", x: 12, y: 60 },
-        { label: "印度洋", kind: "sea", x: 86, y: 78 },
-      ],
     },
     iconicHighlights: [
       {
@@ -312,13 +283,6 @@ export const BRIEFING_EXTRAS: Record<string, BriefingExtra> = {
       coreRivers: ["湄公河", "南乌江"],
       coreRanges: ["安南山脉", "会芬高原"],
       climateZones: ["热带季风气候", "高原山地气候"],
-      features: [
-        { label: "湄公河", kind: "river", x: 42, y: 55 },
-        { label: "安南山脉", kind: "mountain", x: 76, y: 55 },
-        { label: "琅勃拉邦山地", kind: "mountain", x: 46, y: 26 },
-        { label: "波罗芬高原", kind: "plateau", x: 62, y: 80 },
-        { label: "湄公河平原", kind: "plain", x: 36, y: 60 },
-      ],
     },
     iconicHighlights: [
       {
@@ -374,13 +338,6 @@ export const BRIEFING_EXTRAS: Record<string, BriefingExtra> = {
       coreRivers: ["亚马逊河", "马拉尼翁河", "乌卡亚利河"],
       coreRanges: ["安第斯山脉"],
       climateZones: ["沿海沙漠气候", "高原山地气候", "热带雨林气候"],
-      features: [
-        { label: "安第斯山脉", kind: "mountain", x: 55, y: 52 },
-        { label: "亚马逊雨林", kind: "forest", x: 80, y: 55 },
-        { label: "沿海沙漠", kind: "desert", x: 22, y: 55 },
-        { label: "的的喀喀湖", kind: "lake", x: 67, y: 80 },
-        { label: "太平洋", kind: "sea", x: 10, y: 62 },
-      ],
     },
     iconicHighlights: [
       {
@@ -443,13 +400,6 @@ export const BRIEFING_EXTRAS: Record<string, BriefingExtra> = {
       coreRivers: ["肖尔索河", "厄尔菲萨河"],
       coreRanges: ["中洋脊", "冰岛高地"],
       climateZones: ["温带海洋性气候", "苔原气候"],
-      features: [
-        { label: "瓦特纳冰川", kind: "mountain", x: 62, y: 74 },
-        { label: "中央高地", kind: "plateau", x: 52, y: 52 },
-        { label: "大西洋中脊", kind: "mountain", x: 45, y: 45 },
-        { label: "地热区", kind: "plain", x: 36, y: 58 },
-        { label: "北大西洋", kind: "sea", x: 82, y: 52 },
-      ],
     },
     iconicHighlights: [
       {
@@ -505,13 +455,6 @@ export const BRIEFING_EXTRAS: Record<string, BriefingExtra> = {
       coreRivers: ["塞纳河", "卢瓦尔河", "罗讷河", "加龙河"],
       coreRanges: ["阿尔卑斯山脉", "比利牛斯山脉"],
       climateZones: ["温带海洋性气候", "地中海气候", "大陆性气候"],
-      features: [
-        { label: "阿尔卑斯山", kind: "mountain", x: 78, y: 68 },
-        { label: "比利牛斯山", kind: "mountain", x: 44, y: 86 },
-        { label: "中央高原", kind: "plateau", x: 52, y: 62 },
-        { label: "塞纳河", kind: "river", x: 48, y: 28 },
-        { label: "大西洋", kind: "sea", x: 18, y: 54 },
-      ],
     },
     iconicHighlights: [
       {
@@ -574,13 +517,6 @@ export const BRIEFING_EXTRAS: Record<string, BriefingExtra> = {
       coreRivers: ["波河", "台伯河"],
       coreRanges: ["亚平宁山脉", "阿尔卑斯山脉"],
       climateZones: ["地中海气候", "大陆性气候", "高山气候"],
-      features: [
-        { label: "阿尔卑斯山", kind: "mountain", x: 44, y: 14 },
-        { label: "亚平宁山脉", kind: "mountain", x: 56, y: 55 },
-        { label: "波河平原", kind: "plain", x: 40, y: 26 },
-        { label: "西西里岛", kind: "mountain", x: 55, y: 90 },
-        { label: "亚得里亚海", kind: "sea", x: 78, y: 50 },
-      ],
     },
     iconicHighlights: [
       {
@@ -636,13 +572,6 @@ export const BRIEFING_EXTRAS: Record<string, BriefingExtra> = {
       coreRivers: ["德拉河", "乌姆赖比阿河"],
       coreRanges: ["阿特拉斯山脉", "里夫山脉"],
       climateZones: ["地中海气候", "半干旱气候", "沙漠气候"],
-      features: [
-        { label: "阿特拉斯山脉", kind: "mountain", x: 52, y: 50 },
-        { label: "里夫山脉", kind: "mountain", x: 48, y: 20 },
-        { label: "撒哈拉沙漠", kind: "desert", x: 66, y: 78 },
-        { label: "大西洋", kind: "sea", x: 16, y: 50 },
-        { label: "直布罗陀海峡", kind: "sea", x: 44, y: 8 },
-      ],
     },
     iconicHighlights: [
       {

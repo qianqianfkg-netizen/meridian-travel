@@ -16,6 +16,27 @@ export type PhotoExif = {
   height?: number;
 };
 
+/**
+ * Progressive scan windows, in bytes.
+ *
+ * Almost every JPEG/HEIC keeps its EXIF APP1 block at the head of the file, so
+ * one 64 KB pass settles the vast majority of photos. Some bodies (notably
+ * Android models that pad the header with `COM` segments) push the GPS IFD
+ * past that point, which is why a second, wider pass exists.
+ *
+ * Why slice instead of handing exifr the whole `File`: exifr's incremental
+ * Blob reader reads `firstChunkSize` (64 KB) and only asks for more when the
+ * parser still expects data — when padding hides the segments it stops early
+ * and silently reports "no EXIF". Passing one contiguous buffer removes that
+ * heuristic entirely. Because we slice first, the buffer stays bounded: memory
+ * is capped by the window, never by the file size.
+ *
+ * (Note: exifr's `chunked: false` option means exactly the opposite of what
+ * its name suggests — "do not read beyond firstChunkSize" — so it is never
+ * passed here.)
+ */
+export const EXIF_SCAN_WINDOWS = [64 * 1024, 512 * 1024] as const;
+
 function validCoords(lat: unknown, lng: unknown): { lat: number; lng: number } | null {
   const latNum = Number(lat);
   const lngNum = Number(lng);
@@ -33,7 +54,7 @@ function validCoords(lat: unknown, lng: unknown): { lat: number; lng: number } |
 }
 
 /** EXIF DMS ([deg, min, sec] + N/S/E/W) → signed decimal degrees. */
-export function dmsToDecimal(value: unknown, ref: unknown): number | undefined {
+function dmsToDecimal(value: unknown, ref: unknown): number | undefined {
   const negative = typeof ref === "string" && /^[SW]/i.test(ref.trim());
   const sign = negative ? -1 : 1;
   if (typeof value === "number" && Number.isFinite(value)) {
@@ -86,39 +107,96 @@ function asDate(value: unknown): Date | null {
 }
 
 /**
- * Priority 1: `exifr.gps(file)` — best compatibility for iPhone HEIC/JPG and
- * Android. Priority 2: full `exifr.parse(file, true)` and manual DMS math.
+ * Options used by the wide passes: everything GPS or metadata lives in.
+ * `ifd0` is omitted on purpose — exifr cannot disable it, and its typings only
+ * accept a `FormatOptions` object there (not `true`).
  */
-export async function extractPhotoGps(
-  file: File,
-): Promise<{ lat: number; lng: number } | null> {
+const DEEP_PARSE_OPTIONS = {
+  tiff: true,
+  exif: true,
+  gps: true,
+  interop: true,
+  xmp: true,
+  icc: false,
+  iptc: false,
+  jfif: false,
+  translateKeys: true,
+  translateValues: true,
+  reviveValues: true,
+  mergeOutput: true,
+  sanitize: false,
+};
+
+type Gps = { lat: number; lng: number };
+type ScanResult = { gps: Gps | null; meta: Record<string, unknown> | undefined };
+
+/** Pull coordinates out of a parsed block, falling back to raw DMS tags. */
+function gpsFromMeta(meta: Record<string, unknown> | undefined): Gps | null {
+  if (!meta) return null;
+  const direct = validCoords(meta.latitude, meta.longitude);
+  if (direct) return direct;
+  const latRef = typeof meta.GPSLatitudeRef === "string" ? meta.GPSLatitudeRef : "";
+  const lngRef =
+    typeof meta.GPSLongitudeRef === "string" ? meta.GPSLongitudeRef : "";
+  const lat = dmsToDecimal(meta.GPSLatitude, latRef);
+  const lng = dmsToDecimal(meta.GPSLongitude, lngRef);
+  if (lat === undefined || lng === undefined) return null;
+  return validCoords(lat, lng);
+}
+
+async function gpsOnly(file: File): Promise<Gps | null> {
   try {
-    const gps = (await exifr.gps(file)) as
-      | { latitude?: number; longitude?: number }
-      | undefined;
-    const direct = validCoords(gps?.latitude, gps?.longitude);
-    if (direct) return direct;
+    const quick = await exifr.gps(file);
+    return validCoords(quick?.latitude, quick?.longitude);
   } catch {
-    /* fall through to the full parse */
+    return null;
+  }
+}
+
+/**
+ * @param needMeta when true the caller wants timestamp / camera fields, so the
+ * windowed parse runs first (one pass yields both GPS and metadata). When
+ * false — the common GPS-only triage path — the cheap `exifr.gps()` pass gets
+ * first refusal and most photos never touch the wide parser at all.
+ */
+async function scanPhoto(
+  file: File,
+  { needMeta = false }: { needMeta?: boolean } = {},
+): Promise<ScanResult> {
+  if (!needMeta) {
+    const coords = await gpsOnly(file);
+    if (coords) return { gps: coords, meta: undefined };
   }
 
-  try {
-    const meta = (await exifr.parse(file, true)) as
-      | Record<string, unknown>
-      | undefined;
-    if (meta) {
-      const direct = validCoords(meta.latitude, meta.longitude);
-      if (direct) return direct;
-      const lat = dmsToDecimal(meta.GPSLatitude, meta.GPSLatitudeRef);
-      const lng = dmsToDecimal(meta.GPSLongitude, meta.GPSLongitudeRef);
-      if (lat !== undefined && lng !== undefined) {
-        return validCoords(lat, lng);
-      }
+  // Hand exifr one contiguous, bounded buffer per window. The first window
+  // that yields either coordinates or metadata is good enough: metadata never
+  // needs to widen past 64 KB, so the 512 KB pass only runs for padded headers
+  // that hide the GPS IFD.
+  for (const windowBytes of EXIF_SCAN_WINDOWS) {
+    let meta: Record<string, unknown> | undefined;
+    try {
+      const slice = file.slice(0, Math.min(windowBytes, file.size));
+      const buffer = new Uint8Array(await slice.arrayBuffer());
+      meta = (await exifr.parse(buffer, DEEP_PARSE_OPTIONS)) as
+        | Record<string, unknown>
+        | undefined;
+    } catch {
+      continue;
     }
-  } catch {
-    /* no readable GPS */
+    const gps = gpsFromMeta(meta);
+    if (gps) return { gps, meta };
+    // A window that read no segment at all is a miss; widen to the next one.
+    if (meta && Object.keys(meta).length > 0) return { gps: null, meta };
   }
-  return null;
+
+  // Nothing parsed from a bounded window (truncated / exotic container). A
+  // metadata caller still deserves the coordinates the quick pass can see.
+  if (needMeta) {
+    const coords = await gpsOnly(file);
+    if (coords) return { gps: coords, meta: undefined };
+  }
+
+  return { gps: null, meta: undefined };
 }
 
 /** Timestamp + camera metadata; timestamp falls back to file.lastModified. */
@@ -126,19 +204,7 @@ export async function extractPhotoMeta(
   file: File,
   options: { timestampOffsetHours?: number } = {},
 ): Promise<PhotoExif> {
-  const gps = await extractPhotoGps(file);
-  let meta: Record<string, unknown> | undefined;
-  try {
-    meta = (await exifr.parse(file, {
-      exif: true,
-      tiff: true,
-      xmp: true,
-      gps: true,
-      interop: true,
-    })) as Record<string, unknown> | undefined;
-  } catch {
-    meta = undefined;
-  }
+  const { gps, meta } = await scanPhoto(file, { needMeta: true });
 
   const date =
     asDate(meta?.DateTimeOriginal) ??
