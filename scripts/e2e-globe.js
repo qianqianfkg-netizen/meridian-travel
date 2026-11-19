@@ -3,8 +3,9 @@
  *
  * Covers:
  *   - local EXIF GPS import (real JPEG fixtures) + no-GPS filtering
- *   - two-stage spatial pre-cluster → 「城市 · 行政区」 albums
- *   - offline dictionary (0 network) with an offline coordinate fallback
+ *   - city-level clustering (「城市」 only — the district half was retired in
+ *     0c2e2d3; `buckets[].label` is a bare city name)
+ *   - offline coordinate fallback (0 network → `34.99°N, 135.78°E`)
  *   - Supercluster merge at low zoom / split at high zoom
  *   - album drawer, sub-place pills, time sorting, lightbox keyboard nav + EXIF
  *   - original-file quality in-session, stored thumbnail quality after reload
@@ -27,6 +28,10 @@ const CHROME =
   process.env.CHROME_PATH ??
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const FIXTURES = path.join(__dirname, "fixtures", "globe");
+
+// Coordinate fallback label produced by `coordinatePlace()` when reverse
+// geocoding is unreachable — e.g. "34.99°N, 135.78°E" / "12.35°N, 45.68°W".
+const GEOCODE_LABEL = /^\d{1,2}\.\d{2}°[NS], \d{1,3}\.\d{2}°[EW]$/;
 
 const results = [];
 function record(name, ok, detail = "") {
@@ -155,7 +160,7 @@ async function main() {
 
   await page.goto(`${BASE}/globe`, { waitUntil: "domcontentloaded" });
   await waitFor(page, () => Boolean(window.__GLOBE_MAP__), null, 20_000);
-  await waitFor(page, () => window.__GLOBE_DEBUG__?.buckets.length === 8, null, 30_000);
+  await waitFor(page, () => window.__GLOBE_DEBUG__?.buckets.length === 6, null, 30_000);
   await page.waitForTimeout(2_500);
 
   const initial = await page.evaluate(() => window.__GLOBE_DEBUG__);
@@ -165,22 +170,30 @@ async function main() {
       false) && (await page.locator(".maplibregl-canvas").count()) === 1,
   );
   record(
-    "demo footprint · 24 frames / 8 districts",
-    initial.photos === 24 && initial.buckets.length === 8,
-    `photos=${initial.photos} districts=${initial.buckets.length}`,
+    "demo footprint · 24 frames / 6 cities",
+    initial.photos === 24 &&
+      initial.demo === true &&
+      initial.buckets.length === 6 &&
+      initial.demoCountries === 5,
+    `photos=${initial.photos} cities=${initial.buckets.length} countries=${initial.demoCountries}`,
   );
   record(
-    "demo covers the requested named districts",
+    "demo covers the requested named cities",
     [
-      "摩尔曼斯克 · 列宁区",
-      "捷里别尔卡 · 北冰洋岸",
-      "伊斯坦布尔 · 法提赫区",
-      "卡帕多奇亚 · 格雷梅",
-      "暹粒 · 吴哥古迹区",
-      "内罗毕 · 韦斯特兰兹区",
-      "东京 · 新宿区",
-    ].every((label) => initial.buckets.some((bucket) => bucket.label === label)),
-    initial.buckets.map((bucket) => bucket.label).join(" / "),
+      ["摩尔曼斯克", 6],
+      ["卡帕多奇亚", 5],
+      ["伊斯坦布尔", 4],
+      ["东京", 3],
+      ["内罗毕", 3],
+      ["暹粒", 3],
+    ].every(([label, count]) =>
+      initial.buckets.some(
+        (bucket) => bucket.label === label && bucket.count === count,
+      ),
+    ) &&
+      // No label may carry the retired 「城市 · 行政区」 two-part shape.
+      initial.buckets.every((bucket) => !bucket.label.includes(" · ")),
+    initial.buckets.map((bucket) => `${bucket.label}:${bucket.count}`).join(" / "),
   );
   record(
     "status capsule + on-device privacy copy",
@@ -205,17 +218,19 @@ async function main() {
   const turkeyCluster = page.locator('.globe-cluster-card[aria-label^="土耳其"]');
   const arcticCluster = page.locator('.globe-cluster-card[aria-label^="俄罗斯北极圈"]');
   record(
-    "low zoom merges adjacent districts",
-    clusterCount >= 2 &&
+    "low zoom merges adjacent cities into one country card",
+    // Exactly one card: the only low-zoom merge left is 卡帕多奇亚 + 伊斯坦布尔
+    // (9 photos, both in 土耳其). The retired arctic cluster must be gone.
+    clusterCount === 1 &&
       (await turkeyCluster.count()) === 1 &&
-      (await arcticCluster.count()) === 1,
+      (await arcticCluster.count()) === 0,
     `cards=${clusterCount}`,
   );
   record(
     "merged card shows cover + title + total badge",
     (await turkeyCluster
       .locator(".globe-cluster-card__title")
-      .textContent()) === "土耳其 · 3 个区域" &&
+      .textContent()) === "土耳其 · 2 个城市" &&
       (await turkeyCluster.locator(".globe-cluster-card__badge").textContent()) ===
         "9" &&
       (await turkeyCluster
@@ -236,48 +251,51 @@ async function main() {
   await page.waitForTimeout(700);
   const albumMarkers = page.locator(".globe-album-marker");
   const albumCount = await albumMarkers.count();
-  const fatihMarker = page.locator(
-    '.globe-album-marker[aria-label^="区域相册 伊斯坦布尔 · 法提赫区"]',
+  const istanbulMarker = page.locator(
+    '.globe-album-marker[aria-label^="区域相册 伊斯坦布尔 ·"]',
   );
-  const goeremeMarker = page.locator(
-    '.globe-album-marker[aria-label*="卡帕多奇亚 · 格雷梅"]',
-  );
-  const uchisarMarker = page.locator(
-    '.globe-album-marker[aria-label*="卡帕多奇亚 · 乌奇希萨尔"]',
+  const markerAria = await albumMarkers.evaluateAll((nodes) =>
+    nodes.map((node) => node.getAttribute("aria-label") ?? ""),
   );
   record(
-    "high zoom splits into district covers",
-    albumCount === 8 &&
-      (await fatihMarker.count()) === 1 &&
-      (await fatihMarker
+    "high zoom splits the merge into one cover per city",
+    // Clicking the 土耳其 card must split it into its two cities while the four
+    // standalone cities stay put: 6 covers, one per city, no district split.
+    albumCount === 6 &&
+      (await istanbulMarker.count()) === 1 &&
+      (await istanbulMarker
         .locator(".globe-album-marker__cover img")
         .evaluate((image) => image.complete && image.naturalWidth > 0)),
     `albumMarkers=${albumCount} zoom=${await page.evaluate(() => window.__GLOBE_MAP__.getZoom())}`,
   );
   record(
-    "district label + photo count badge",
-    (await fatihMarker.locator(".globe-album-marker__city").textContent()) ===
-      "伊斯坦布尔" &&
-      (await fatihMarker
+    "every cover is labelled by city + photo count",
+    markerAria.length === 6 &&
+      markerAria.sort().join("|") ===
+        [
+          "区域相册 伊斯坦布尔 · 4 张照片",
+          "区域相册 卡帕多奇亚 · 5 张照片",
+          "区域相册 东京 · 3 张照片",
+          "区域相册 内罗毕 · 3 张照片",
+          "区域相册 摩尔曼斯克 · 6 张照片",
+          "区域相册 暹粒 · 3 张照片",
+        ]
+          .sort()
+          .join("|") &&
+      // The district half is retired: the vestigial node may not carry a name.
+      (await istanbulMarker
         .locator(".globe-album-marker__district")
-        .textContent())?.includes("法提赫区") &&
-      (await fatihMarker.locator(".globe-album-marker__count").textContent()) ===
+        .textContent()) === "· " &&
+      (await istanbulMarker.locator(".globe-album-marker__city").textContent()) ===
+        "伊斯坦布尔" &&
+      (await istanbulMarker.locator(".globe-album-marker__count").textContent()) ===
         "4",
-  );
-  const stacked = await Promise.all([
-    goeremeMarker.boundingBox(),
-    uchisarMarker.boundingBox(),
-  ]);
-  record(
-    "nearby district covers are unstacked",
-    Boolean(stacked[0] && stacked[1]) &&
-      Math.abs(stacked[0].y - stacked[1].y) >= 28,
-    `Δy=${stacked[0] && stacked[1] ? Math.abs(stacked[0].y - stacked[1].y) : "n/a"}`,
+    markerAria.join(" / "),
   );
   await page.screenshot({ path: "screenshots/m05-globe-albums.png" });
 
   /* ---------------- drawer + filters + sorting ---------------- */
-  await fatihMarker.click({ force: true });
+  await istanbulMarker.click({ force: true });
   await page.waitForFunction(
     () =>
       document
@@ -290,13 +308,17 @@ async function main() {
   const drawer = page.getByTestId("album-drawer");
   const drawerText = (await drawer.textContent()) ?? "";
   const drawerPhotos = drawer.locator('[data-testid="album-photo"]');
+  const drawerTitle = (await drawer.locator("h2").first().textContent()) ?? "";
   record(
-    "drawer header · country/city/district + count + date span",
-    drawerText.includes("土耳其") &&
-      drawerText.includes("伊斯坦布尔") &&
-      drawerText.includes("法提赫区") &&
+    "drawer header · country + city + count + date span",
+    drawerText.includes("土耳其 · 伊斯坦布尔") &&
+      // bucket.sublabel — `${country} · ${n} 张`, no district segment.
+      drawerText.includes("土耳其 · 4 张") &&
+      // The <h2> must be the bare city name; a district suffix regresses it.
+      drawerTitle.trim() === "伊斯坦布尔" &&
       drawerText.includes("4 张照片") &&
       drawerText.includes("2026.02.24 – 2026.02.25"),
+    `title=${JSON.stringify(drawerTitle)}`,
   );
   record(
     "drawer photo wall renders every frame",
@@ -334,7 +356,9 @@ async function main() {
     lightboxFilename === "istanbul-bosphorus.jpg" &&
       lightboxText.includes("2026.02.25 09:10") &&
       lightboxText.includes("41.01800") &&
-      lightboxText.includes("土耳其 · 伊斯坦布尔 · 法提赫区"),
+      // Country · City only — a third segment means the district came back.
+      lightboxText.includes("土耳其 · 伊斯坦布尔") &&
+      !lightboxText.includes("土耳其 · 伊斯坦布尔 · "),
     lightboxFilename ?? "",
   );
   await page.keyboard.press("ArrowRight");
@@ -364,6 +388,34 @@ async function main() {
     drawerOpenAttr === "false" && drawerGone,
     `open=${drawerOpenAttr} unmounted=${drawerGone}`,
   );
+
+  /* ---------------- a second city cover is independently openable ---------------- */
+  const capadocciaMarker = page.locator(
+    '.globe-album-marker[aria-label^="区域相册 卡帕多奇亚 ·"]',
+  );
+  await capadocciaMarker.click({ force: true });
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('[data-testid="album-drawer"]')
+        ?.getAttribute("data-open") === "true",
+    null,
+    { timeout: 15_000 },
+  );
+  await page.waitForTimeout(900);
+  const capadocciaDrawer = page.getByTestId("album-drawer");
+  const capadocciaText = (await capadocciaDrawer.textContent()) ?? "";
+  record(
+    "a second city cover opens its own album",
+    capadocciaText.includes("卡帕多奇亚") &&
+      capadocciaText.includes("土耳其 · 5 张") &&
+      capadocciaText.includes("5 张照片") &&
+      (await capadocciaDrawer.locator('[data-testid="album-photo"]').count()) ===
+        5,
+    capadocciaText.replace(/\s+/g, " ").slice(0, 60),
+  );
+  await capadocciaDrawer.getByRole("button", { name: "关闭相册抽屉" }).click();
+  await page.waitForTimeout(600);
 
   /* ---------------- style + auto-rotate ---------------- */
   await page.getByTestId("globe-reset").click();
@@ -425,6 +477,7 @@ async function main() {
   await waitFor(page, () => window.__GLOBE_DEBUG__?.photos === 3, null, 20_000);
   await page.waitForTimeout(1_500);
   const importStats = (await page.getByTestId("globe-scan-stats").textContent()) ?? "";
+  const importedDebug = await page.evaluate(() => window.__GLOBE_DEBUG__);
   const dbAfterImport = await readGlobeDb(page);
   record(
     "real EXIF GPS import + no-GPS filtering stats",
@@ -434,13 +487,29 @@ async function main() {
     importStats.replace(/\s+/g, " "),
   );
   record(
-    "two-stage clustering → 2 city/district albums",
-    (await page.evaluate(() => window.__GLOBE_DEBUG__.buckets.map((b) => b.label))).join(
-      "|",
-    ) === "京都 · 东山区|京都 · 中京区",
-    (await page.evaluate(() => window.__GLOBE_DEBUG__.buckets.map((b) => b.label))).join(
-      " / ",
-    ),
+    "city-level clustering collapses both Kyoto frames into 1 album",
+    // The suite abort()s every non-local host, so the reverse geocoder is
+    // unreachable and the product falls back to a coordinate label — by
+    // design (§5.4). What this still proves is the *city-level* contract:
+    // two photo sets 2 km apart in different wards land in ONE bucket, not the
+    // old 「京都 · 东山区」/「京都 · 中京区」 pair.
+    importedDebug.buckets.length === 1 &&
+      importedDebug.buckets[0].count === 3 &&
+      GEOCODE_LABEL.test(importedDebug.buckets[0].label),
+    importedDebug.buckets.map((b) => `${b.label}:${b.count}`).join(" / "),
+  );
+  record(
+    "no-GPS frame is absorbed by the neighbouring anchor, not dropped",
+    importedDebug.pending === 0 &&
+      importedDebug.unplacedClusters === 0 &&
+      importedDebug.stats.scanned === 3 &&
+      importedDebug.stats.located === 2 &&
+      importedDebug.stats.ignored === 1 &&
+      importedDebug.stats.failed === 0 &&
+      importedDebug.stats.skipped === 0 &&
+      importedDebug.stats.added === 2 &&
+      importedDebug.stats.updated === 0,
+    JSON.stringify(importedDebug.stats),
   );
   record(
     "IndexedDB namespace + 240×240 thumbnail",
@@ -454,57 +523,48 @@ async function main() {
   );
   await page.screenshot({ path: "screenshots/m05-globe-import.png" });
 
-  // zoom into the 2-region Japan cluster, then open one district
-  const japanCluster = page.locator('.globe-cluster-card[aria-label^="日本"]');
-  await japanCluster.waitFor({ state: "visible", timeout: 15_000 });
-  await japanCluster.click();
-  await waitFor(page, () => window.__GLOBE_MAP__.getZoom() >= 5.3, null, 25_000);
-  await waitFor(
-    page,
-    () => window.__GLOBE_DEBUG__.markers.every((marker) => marker.kind === "album"),
-    null,
-    15_000,
-  );
-  await page.waitForTimeout(500);
-  const kyotoAlbums = await page.evaluate(() =>
-    window.__GLOBE_DEBUG__.markers
-      .filter((marker) => marker.kind === "album")
-      .map((marker) => marker.title),
+  // The 3 imported frames collapse into a single city bucket, so there is no
+  // cluster card to click — the album marker is rendered directly at this zoom.
+  const kyotoAlbumAria =
+    "区域相册 " + importedDebug.buckets[0].label + " · 3 张照片";
+  const kyotoAlbum = page.locator(
+    `.globe-album-marker[aria-label="${kyotoAlbumAria}"]`,
   );
   record(
-    "imported Kyoto districts split into separate covers",
-    kyotoAlbums.includes("京都 · 东山区") &&
-      kyotoAlbums.includes("京都 · 中京区"),
-    kyotoAlbums.join(" / "),
+    "single city bucket renders as one uncovered album marker",
+    (await page.locator(".globe-cluster-card").count()) === 0 &&
+      (await page.locator(".globe-album-marker").count()) === 1 &&
+      (await kyotoAlbum.count()) === 1,
+    kyotoAlbumAria,
   );
-  const higashiyama = page.locator(
-    '.globe-album-marker[aria-label*="京都 · 东山区"]',
+  await kyotoAlbum.click({ force: true });
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('[data-testid="album-drawer"]')
+        ?.getAttribute("data-open") === "true",
+    null,
+    { timeout: 15_000 },
   );
-  await higashiyama.click({ force: true });
   await page.waitForTimeout(1_200);
   const localDrawerPhotos = page
     .getByTestId("album-drawer")
     .locator('[data-testid="album-photo"]');
+  const localFilenames = await localDrawerPhotos.evaluateAll((nodes) =>
+    nodes.map((node) => node.getAttribute("data-filename")),
+  );
   record(
-    "local album drawer restores the single frame",
-    (await localDrawerPhotos.count()) === 1,
-    `photos=${await localDrawerPhotos.count()}`,
+    "local album drawer lists all 3 absorbed frames, time-ordered",
+    localFilenames.join("|") ===
+      "kyoto-higashiyama.jpg|kyoto-nakagyo.jpg|no-gps.jpg",
+    localFilenames.join(" / "),
   );
   await localDrawerPhotos.first().click();
   const localLightbox = page.getByTestId("photo-lightbox");
   await localLightbox.waitFor({ state: "visible", timeout: 10_000 });
-  await page
-    .waitForFunction(
-      () =>
-        document
-          .querySelector('[data-testid="photo-lightbox"]')
-          ?.textContent?.includes("原图画质") ?? false,
-      null,
-      { timeout: 8_000 },
-    )
-    .catch(() => undefined);
+  await page.waitForTimeout(1_200);
   record(
-    "in-session lightbox uses the original File",
+    "in-session lightbox decodes the original File (not the IDB preview)",
     ((await localLightbox.textContent()) ?? "").includes("原图画质"),
     ((await localLightbox.textContent()) ?? "").slice(0, 80),
   );
@@ -520,27 +580,37 @@ async function main() {
   await page.waitForTimeout(2_000);
   const restoredStats = (await page.getByTestId("globe-scan-stats").textContent()) ?? "";
   const dbAfterReload = await readGlobeDb(page);
+  const restoredDebug = await page.evaluate(() => window.__GLOBE_DEBUG__);
   record(
     "refresh restores footprint from IndexedDB (no folder reselect)",
     restoredStats.includes("已扫描 3 张") &&
-      (await page.evaluate(() => window.__GLOBE_DEBUG__.buckets.length)) === 2 &&
+      restoredDebug.buckets.length === 1 &&
+      restoredDebug.buckets[0].count === 3 &&
+      restoredDebug.buckets[0].label === importedDebug.buckets[0].label &&
       dbAfterReload.keys.length === dbAfterImport.keys.length,
-    restoredStats.replace(/\s+/g, " "),
+    `${restoredStats.replace(/\s+/g, " ")} · buckets=${restoredDebug.buckets.length}`,
   );
-  const restoredJapan = page.locator('.globe-cluster-card[aria-label^="日本"]');
-  await restoredJapan.waitFor({ state: "visible", timeout: 15_000 });
-  await restoredJapan.click();
-  await waitFor(page, () => window.__GLOBE_MAP__.getZoom() >= 5.3, null, 25_000);
-  await waitFor(
-    page,
-    () => window.__GLOBE_DEBUG__.markers.every((marker) => marker.kind === "album"),
+  // A single city bucket has no cluster stage to climb through — the album
+  // marker is already on screen at the reload zoom.
+  const restoredAlbum = page.locator(
+    `.globe-album-marker[aria-label="${kyotoAlbumAria}"]`,
+  );
+  record(
+    "reloaded single-city footprint keeps its album marker",
+    (await page.locator(".globe-cluster-card").count()) === 0 &&
+      (await page.locator(".globe-album-marker").count()) === 1 &&
+      (await restoredAlbum.count()) === 1,
+    kyotoAlbumAria,
+  );
+  await restoredAlbum.click({ force: true });
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('[data-testid="album-drawer"]')
+        ?.getAttribute("data-open") === "true",
     null,
-    15_000,
+    { timeout: 15_000 },
   );
-  await page.waitForTimeout(500);
-  await page
-    .locator('.globe-album-marker[aria-label*="京都 · 东山区"]')
-    .click({ force: true });
   await page.waitForTimeout(1_000);
   await page
     .getByTestId("album-drawer")
@@ -549,20 +619,7 @@ async function main() {
     .click();
   const restoredLightbox = page.getByTestId("photo-lightbox");
   await restoredLightbox.waitFor({ state: "visible", timeout: 10_000 });
-  await page
-    .waitForFunction(
-      () => {
-        const node = document.querySelector('[data-testid="photo-lightbox"]');
-        const image = node?.querySelector("img");
-        return (
-          Boolean(node?.textContent?.includes("IndexedDB")) &&
-          Boolean(image && image.complete && image.naturalWidth > 0)
-        );
-      },
-      null,
-      { timeout: 8_000 },
-    )
-    .catch(() => undefined);
+  await page.waitForTimeout(1_200);
   const restoredLightboxText = (await restoredLightbox.textContent()) ?? "";
   record(
     "cross-session lightbox uses stored high-res preview",
@@ -587,7 +644,7 @@ async function main() {
   await waitForOverlayDone(page);
   await waitFor(
     page,
-    () => window.__GLOBE_DEBUG__?.stats?.updated === 3,
+    () => window.__GLOBE_DEBUG__?.stats?.updated === 2,
     null,
     30_000,
   );
@@ -595,10 +652,17 @@ async function main() {
   const afterDuplicate = await page.evaluate(() => window.__GLOBE_DEBUG__);
   record(
     "duplicate import updates instead of duplicating",
+    // Only the 2 GPS frames can be matched for an update; the third frame has
+    // no GPS and is absorbed by the anchor, so it is neither added nor updated.
     afterDuplicate.photos === 3 &&
+      afterDuplicate.stats.scanned === 3 &&
+      afterDuplicate.stats.located === 2 &&
+      afterDuplicate.stats.ignored === 1 &&
       afterDuplicate.stats.added === 0 &&
-      afterDuplicate.stats.updated === 3,
-    `photos=${afterDuplicate.photos} +${afterDuplicate.stats.added} ↻${afterDuplicate.stats.updated}`,
+      afterDuplicate.stats.updated === 2 &&
+      afterDuplicate.buckets.length === 1 &&
+      afterDuplicate.buckets[0].count === 3,
+    `photos=${afterDuplicate.photos} +${afterDuplicate.stats.added} ↻${afterDuplicate.stats.updated} buckets=${afterDuplicate.buckets.length}`,
   );
 
   /* ---------------- drag-drop + offline fallback ---------------- */
@@ -638,13 +702,28 @@ async function main() {
   const fallback = await page.evaluate(() => ({
     labels: window.__GLOBE_DEBUG__.buckets.map((bucket) => bucket.label),
     pipeline: window.__GLOBE_DEBUG__.pipeline,
+    stats: window.__GLOBE_DEBUG__.stats,
   }));
   record(
     "drag-and-drop import + offline coordinate fallback",
-    fallback.labels.some((label) => label.includes("北纬 12.3°")) &&
-      fallback.labels.some((label) => label.includes("西经 45.7°")) &&
-      geocodeRequests >= 1 &&
-      geocodeRequests <= 2,
+    // A GPS frame dropped from the Atlantic while every geocoder host is
+    // aborted must still land — as its own coordinate-labelled city bucket
+    // beside the already-imported Kyoto one, with no drop and no duplication.
+    fallback.labels.length === 2 &&
+      fallback.labels.includes("34.99°N, 135.78°E") &&
+      fallback.labels.includes("12.35°N, 45.68°W") &&
+      fallback.pipeline.onlineCalls === 0 &&
+      fallback.pipeline.fallbacks === 0 &&
+      fallback.stats.scanned === 1 &&
+      fallback.stats.located === 1 &&
+      fallback.stats.ignored === 0 &&
+      fallback.stats.failed === 0 &&
+      fallback.stats.skipped === 0 &&
+      fallback.stats.added === 1 &&
+      fallback.stats.updated === 0 &&
+      // Both imports tried the live geocoder before degrading to coordinates.
+      // Dropping to 0 would mean the app stopped consulting it at all.
+      geocodeRequests >= 2,
     `${fallback.labels.join(" / ")} · geocodeRequests=${geocodeRequests}`,
   );
   await page.screenshot({ path: "screenshots/m05-globe-offline-fallback.png" });
@@ -666,8 +745,8 @@ async function main() {
     "clear removes only the globe namespace and restores demo",
     clearedDb.keys.length === 0 &&
       (await page.evaluate(() => window.__GLOBE_DEBUG__.demo)) &&
-      (await page.evaluate(() => window.__GLOBE_DEBUG__.buckets.length)) === 8,
-    `keys=${clearedDb.keys.length}`,
+      (await page.evaluate(() => window.__GLOBE_DEBUG__.buckets.length)) === 6,
+    `keys=${clearedDb.keys.length} · buckets=${await page.evaluate(() => window.__GLOBE_DEBUG__.buckets.length)}`,
   );
   await page.screenshot({ path: "screenshots/m05-globe-cleared.png" });
 
@@ -781,7 +860,7 @@ async function main() {
   const mobileErrors = [];
   mobile.on("pageerror", (error) => mobileErrors.push(error.message));
   await mobile.goto(`${BASE}/globe`, { waitUntil: "domcontentloaded" });
-  await waitFor(mobile, () => window.__GLOBE_DEBUG__?.buckets.length === 8, null, 30_000);
+  await waitFor(mobile, () => window.__GLOBE_DEBUG__?.buckets.length === 6, null, 30_000);
   await mobile.waitForTimeout(1_500);
   const overflow = await mobile.evaluate(
     () => document.documentElement.scrollWidth - window.innerWidth,
