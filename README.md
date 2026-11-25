@@ -21,6 +21,8 @@ pnpm build
 pnpm start
 ```
 
+**Mac 用户可以直接双击**根目录的 [`启动 Meridian.command`](启动%20Meridian.command)：不用开终端敲命令，双击后它会自动补全 Homebrew / nvm / fnm / pnpm 的 PATH、缺依赖时自动 `pnpm install`、顺手把 `.data/` 备份成 `.data.bak`，等端口就绪再打开浏览器。若服务已经在运行，它不会重复启动，只提示并直接开页面；要停止服务，关闭那个终端窗口或按 `Ctrl + C`。
+
 零配置即可运行：行程写入 `.data/trips.json`，首次访问自动生成三份示例行程（京都 / 巴黎 / 冰岛）。清除该文件即可恢复种子数据。风物志的 AI 结果写入 `.data/briefings.json`，原子素材的 AI 结果写入 `.data/atoms.json`，重复搜索同一目的地零 Token 秒开。未配置 AI Key 时，所有 AI 入口自动使用内置演示生成器或离线精品档案，并在界面上明确标注「📦 离线演示档案」。
 
 ## 3 分钟 Vercel + Supabase 免费部署指南

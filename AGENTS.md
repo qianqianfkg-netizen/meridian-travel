@@ -280,6 +280,8 @@ pnpm e2e:all             # 只跑 E2E 总控
 
 E2E 需要本机 Chrome + `playwright-core`，脚本在 `scripts/`，按「基线 → 风物志 → 素材库 → 工作室/行囊 → 地球 → AI → 安全」顺序执行，结束自动恢复 17 节点京都种子。
 
+**Mac 双击启动。** 根目录的 `启动 Meridian.command`（`100755`）是给非工程用户的一键入口：`cd "$(dirname "$0")"` 定位项目、补全 Homebrew / nvm / fnm / volta / asdf / pnpm 的 PATH（Finder 双击不加载 shell 配置，这是 `pnpm: command not found` 的根因）、缺 `node_modules` 时自动安装、把 `.data/` 备份为 `.data.bak`、用 `lsof` 判断端口、就绪后再 `open`。它跑的是 `pnpm dev`（不是 `start`），因此**不能用于 E2E**。改它时注意：保持 bash 3.2 兼容（macOS 自带 `/bin/bash` 是 3.2，没有 `mapfile`、没有关联数组），且不要写入任何密钥。
+
 **提交前检查清单：**
 
 - [ ] `pnpm typecheck` 0 错误
