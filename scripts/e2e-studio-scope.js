@@ -17,6 +17,9 @@
  */
 
 const { chromium } = require("playwright-core");
+const { createE2eSandbox, cleanupE2eSandbox } = require("./e2e-sandbox");
+
+const SANDBOX = createE2eSandbox("studio-scope");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -63,7 +66,7 @@ async function countOf(page, testId) {
 }
 
 function cleanAtomCacheKeys(keys) {
-  const cacheFile = path.join(process.cwd(), ".data", "atoms.json");
+  const cacheFile = path.join(SANDBOX.dataDir, "atoms.json");
   if (!fs.existsSync(cacheFile)) return;
   try {
     const parsed = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
@@ -333,9 +336,11 @@ async function main() {
       (failed.length ? ` · ${failed.length} failed` : " · all green"),
   );
   if (failed.length) process.exitCode = 1;
+  cleanupE2eSandbox(SANDBOX.dir);
 }
 
 main().catch((error) => {
   console.error(error);
+  cleanupE2eSandbox(SANDBOX.dir);
   process.exitCode = 1;
 });

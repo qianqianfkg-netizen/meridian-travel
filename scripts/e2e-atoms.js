@@ -23,6 +23,9 @@
  */
 
 const { chromium } = require("playwright-core");
+const { createE2eSandbox, cleanupE2eSandbox } = require("./e2e-sandbox");
+
+const SANDBOX = createE2eSandbox("atoms");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -979,7 +982,7 @@ async function runApiChecks() {  /* ---------------- archive contracts ---------
     const second = await api("/api/atoms/attractions", "POST", {
       destination: unique,
     });
-    const cacheFile = path.join(process.cwd(), ".data", "atoms.json");
+    const cacheFile = path.join(SANDBOX.dataDir, "atoms.json");
     const fileExists = fs.existsSync(cacheFile);
     const fileText = fileExists ? fs.readFileSync(cacheFile, "utf8") : "";
     cacheChecked =
@@ -991,7 +994,7 @@ async function runApiChecks() {  /* ---------------- archive contracts ---------
       fileExists &&
       fileText.includes(unique);
     record(
-      "API · AI atoms persist and hit .data/atoms.json cache",
+      "API · AI atoms persist and hit sandbox atoms.json cache",
       cacheChecked,
       `first=${first.data?.source}, second=${second.data?.source}, file=${fileExists}`,
     );
@@ -1028,7 +1031,7 @@ async function runApiChecks() {  /* ---------------- archive contracts ---------
 }
 
 function cleanTestCache() {
-  const cacheFile = path.join(process.cwd(), ".data", "atoms.json");
+  const cacheFile = path.join(SANDBOX.dataDir, "atoms.json");
   if (!fs.existsSync(cacheFile)) return;
   try {
     const parsed = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
@@ -1083,9 +1086,11 @@ async function main() {
       (failed.length ? ` · ${failed.length} failed` : " · all green"),
   );
   if (failed.length) process.exitCode = 1;
+  cleanupE2eSandbox(SANDBOX.dir);
 }
 
 main().catch((error) => {
   console.error(error);
+  cleanupE2eSandbox(SANDBOX.dir);
   process.exitCode = 1;
 });

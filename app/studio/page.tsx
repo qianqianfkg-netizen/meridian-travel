@@ -1,5 +1,11 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import { StudioClient } from "@/components/studio/studio-client";
+import {
+  PASSCODE_COOKIE,
+  configuredPasscode,
+  isSessionTokenValid,
+} from "@/lib/auth/passcode";
 import { getTrip, storageInfo } from "@/lib/server/trip-store";
 import { makeKyotoTrip } from "@/lib/seed";
 
@@ -15,11 +21,19 @@ export default async function StudioPage({
 }: {
   searchParams?: { trip?: string };
 }) {
+  const passcode = configuredPasscode();
+  const unlocked =
+    !passcode ||
+    (await isSessionTokenValid(
+      (await cookies()).get(PASSCODE_COOKIE)?.value,
+      passcode,
+    ));
   const requested = searchParams?.trip;
-  const trip =
-    (requested ? await getTrip(requested) : null) ??
-    (await getTrip("trip-kyoto-autumn")) ??
-    makeKyotoTrip();
+  const trip = !unlocked
+    ? makeKyotoTrip()
+    : (requested ? await getTrip(requested) : null) ??
+      (await getTrip("trip-kyoto-autumn")) ??
+      makeKyotoTrip();
   const storage = storageInfo();
 
   return <StudioClient initialTrip={trip} storageMode={storage.mode} />;

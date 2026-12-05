@@ -62,6 +62,7 @@ import {
   clearPendingPhotos,
   loadPendingPhotos,
   savePendingPhotos,
+  removePendingPhotos,
   type PendingRecord,
 } from "@/lib/globe/pending-storage";
 import { forwardGeocode } from "@/lib/globe/place-search";
@@ -283,6 +284,7 @@ export function GlobeClient() {
   const dragDepth = React.useRef(0);
   const drawerTimer = React.useRef(0);
   const buildToken = React.useRef(0);
+  const operationGeneration = React.useRef(0);
   const photosRef = React.useRef(photos);
   photosRef.current = photos;
 
@@ -355,9 +357,11 @@ export function GlobeClient() {
   /* ---------------- restore from IndexedDB ---------------- */
   React.useEffect(() => {
     let cancelled = false;
+    const generation = operationGeneration.current;
     (async () => {
       try {
         const footprint = await loadGlobeFootprint();
+        if (generation !== operationGeneration.current) return;
         if (cancelled) return;
         if (footprint?.photos.length) {
           const nextUrls = await createUrlsForPhotos(footprint.photos);
@@ -378,14 +382,14 @@ export function GlobeClient() {
           setStats(null);
         }
       } catch {
-        if (!cancelled) {
+        if (!cancelled && generation === operationGeneration.current) {
           setPhotos(demoPhotos);
           setIsDemo(true);
         }
       } finally {
         if (!cancelled) {
           setAlbumReady(true);
-          void refreshStorage();
+          if (generation === operationGeneration.current) void refreshStorage();
         }
       }
     })();
@@ -446,6 +450,7 @@ export function GlobeClient() {
           const placedIds = new Set(
             plan.placed.map((placement) => placement.fingerprint),
           );
+          const successfullyPlaced = new Set<string>();
           const absorbed: PhotoRecord[] = [];
           const absorbedUrls: ObjectUrls = {};
           for (const placement of plan.placed) {
@@ -475,15 +480,16 @@ export function GlobeClient() {
               thumbKey: `${record.fingerprint}:thumb`,
               displayKey: `${record.fingerprint}:display`,
             };
-            await putGlobePhoto(photo, record.thumb);
+            if (!isDemo) await putGlobePhoto(photo, record.thumb);
+            successfullyPlaced.add(photo.id);
             absorbed.push(photo);
             const url = pendingUrls[record.fingerprint];
             if (url) absorbedUrls[photo.id] = { thumb: url, display: url };
           }
           setUnplacedClusters(plan.clusters);
-          if (placedIds.size) {
+          if (successfullyPlaced.size) {
             const remaining = pending.filter(
-              (item) => !placedIds.has(item.fingerprint),
+              (item) => !successfullyPlaced.has(item.fingerprint),
             );
             // Absorbed records may already be present: once a GPS-less photo
             // has been absorbed it gains coordinates and therefore becomes an
@@ -501,9 +507,11 @@ export function GlobeClient() {
             }
             addUrls(absorbedUrls);
             setPending(remaining);
-            void savePendingPhotos(remaining);
             setPhotos(merged);
-            void saveGlobeIndex(merged, stats ?? undefined);
+            if (!isDemo) {
+              void removePendingPhotos([...successfullyPlaced]);
+              void saveGlobeIndex(merged, stats ?? undefined);
+            }
           }
         } else {
           setUnplacedClusters([]);
@@ -518,7 +526,16 @@ export function GlobeClient() {
     return () => {
       cancelled = true;
     };
-  }, [photos, urls, isDemo, placeLang, pending, clockOffset, pendingUrls, addUrls]);
+  }, [
+    photos,
+    urls,
+    isDemo,
+    placeLang,
+    pending,
+    clockOffset,
+    pendingUrls,
+    addUrls,
+  ]);
 
   const clusterIndex = React.useMemo(
     () => createClusterIndex(buckets),
@@ -608,9 +625,7 @@ export function GlobeClient() {
   }, []);
 
   React.useEffect(
-    () => () => {
-      window.clearTimeout(drawerTimer.current);
-    },
+    () => () => window.clearTimeout(drawerTimer.current),
     [],
   );
 
@@ -657,6 +672,7 @@ export function GlobeClient() {
       current: 0,
       total: candidates.length,
     });
+    const generation = ++operationGeneration.current;
     setLightbox(null);
     setDrawerOpen(false);
     setDrawerBucket(null);
@@ -667,6 +683,7 @@ export function GlobeClient() {
       let base: PhotoRecord[] = [];
       if (isDemo) {
         const persisted = await loadGlobeFootprint();
+        if (generation !== operationGeneration.current) return;
         base = persisted?.photos ?? [];
         if (base.length) {
           const baseUrls = await createUrlsForPhotos(base);
@@ -690,6 +707,7 @@ export function GlobeClient() {
       candidates.length = 0;
 
       if (!result.photos.length) {
+        if (generation !== operationGeneration.current) return;
         setStats(result.stats);
         setLiveScan(null);
         if (result.pending.length) {
@@ -705,12 +723,19 @@ export function GlobeClient() {
             place: item.place,
             thumb: item.thumb,
           }));
-          setPending(records);
-          refreshPendingUrls(records);
-          setUnplacedClusters(
-            planPendingPlacement([], records, clockOffset).clusters,
+          const byFingerprint = new Map(
+            pending.map((item) => [item.fingerprint, item]),
           );
-          await savePendingPhotos(records);
+          for (const record of records) {
+            byFingerprint.set(record.fingerprint, record);
+          }
+          const mergedPending = [...byFingerprint.values()];
+          setPending(mergedPending);
+          refreshPendingUrls(mergedPending);
+          setUnplacedClusters(
+            planPendingPlacement([], mergedPending, clockOffset).clusters,
+          );
+          await savePendingPhotos(mergedPending);
           toast.message(`已保留 ${records.length} 张无 GPS 相机照片`, {
             description: "在左下角「待落位相机照片」输入拍摄地即可一键落位。",
           });
@@ -764,8 +789,9 @@ export function GlobeClient() {
           importedUrls[photo.id]?.thumb ??
           urls[photo.id]?.thumb ??
           photo.remoteSrc,
-        allowOnline: true,
+        allowOnline: !isDemo,
       });
+      if (generation !== operationGeneration.current) return;
 
       // Representative-preview selection: only the first 8 frames of each
       // administrative album get a 1280px preview. The rest use the original
@@ -858,6 +884,7 @@ export function GlobeClient() {
         updated,
       };
       await saveGlobeIndex(built.photos, finalStats);
+      if (generation !== operationGeneration.current) return;
       addUrls(importedUrls);
       setOriginals((current) => {
         const next = { ...current };
@@ -971,17 +998,21 @@ export function GlobeClient() {
     query: string,
   ): Promise<boolean> {
     if (assigningCluster) return false;
+    const generation = operationGeneration.current;
     setAssigningCluster(cluster.id);
     try {
       const hit = await forwardGeocode(query, placeLang);
       if (!hit) {
-        toast.error("没有找到这个地点", {
-          description: `请换一个更具体的城市 / 国家名：${query}`,
-        });
+        if (generation === operationGeneration.current) {
+          toast.error("没有找到这个地点", {
+            description: `请换一个更具体的城市 / 国家名：${query}`,
+          });
+        }
         return false;
       }
       const ids = new Set(cluster.photos.map((photo) => photo.fingerprint));
       const records = pending.filter((item) => ids.has(item.fingerprint));
+      if (generation !== operationGeneration.current) return false;
       const nextPhotos: PhotoRecord[] = records.map((item) => ({
         id: item.fingerprint,
         fingerprint: item.fingerprint,
@@ -1013,15 +1044,19 @@ export function GlobeClient() {
         if (url) nextUrls[photo.id] = { thumb: url, display: url };
       }
       const remaining = pending.filter((item) => !ids.has(item.fingerprint));
-      const base = isDemo ? [] : photosRef.current;
+      const persisted = isDemo ? await loadGlobeFootprint() : null;
+      if (generation !== operationGeneration.current) return false;
+      const base = isDemo ? (persisted?.photos ?? []) : photosRef.current;
       const merged = [
         ...base.filter(
           (photo) => !ids.has(photo.fingerprint ?? photo.id),
         ),
         ...nextPhotos,
       ];
-      await saveGlobeIndex(merged, stats ?? undefined);
-      await savePendingPhotos(remaining);
+      if (!isDemo) {
+        await saveGlobeIndex(merged, stats ?? undefined);
+        await savePendingPhotos(remaining);
+      }
       addUrls(nextUrls);
       setPending(remaining);
       setPendingUrls((current) => {
@@ -1038,13 +1073,19 @@ export function GlobeClient() {
       mapApi.current?.reset();
       toast.success(
         `已把「${cluster.label}」${records.length} 张照片钉到「${query}」`,
-        { description: "城市坐标已写入 IndexedDB，地球立即点亮。" },
+        {
+          description: isDemo
+            ? "演示模式仅在本次预览中落位，不会写入真实相册。"
+            : "城市坐标已写入 IndexedDB，地球立即点亮。",
+        },
       );
       return true;
     } catch (error) {
-      toast.error("落位失败", {
-        description: error instanceof Error ? error.message : "请稍后重试",
-      });
+      if (generation === operationGeneration.current) {
+        toast.error("落位失败", {
+          description: error instanceof Error ? error.message : "请稍后重试",
+        });
+      }
       return false;
     } finally {
       setAssigningCluster(null);
@@ -1056,6 +1097,7 @@ export function GlobeClient() {
       .prompt("修改城市名称（与现有城市同名会自动合并）", bucket.city)
       ?.trim();
     if (!next || next === bucket.city) return;
+    const generation = operationGeneration.current;
     const ids = new Set(bucket.photos.map((photo) => photo.id));
     const nextPhotos = photosRef.current.map((photo) =>
       ids.has(photo.id)
@@ -1069,24 +1111,22 @@ export function GlobeClient() {
         : photo,
     );
     setPhotos(nextPhotos);
-    await saveGlobeIndex(nextPhotos, stats ?? undefined);
+    if (!isDemo) await saveGlobeIndex(nextPhotos, stats ?? undefined);
+    if (generation !== operationGeneration.current) return;
     toast.success(`城市已重命名为「${next}」`, {
-      description: "照片已批量转移；与已有城市同名时会自动合并。",
+      description: isDemo
+        ? "演示模式仅预览本次修改，不会写入真实相册。"
+        : "照片已批量转移；与已有城市同名时会自动合并。",
     });
   }
 
   async function rescanAll() {
     if (scanning) return;
+    const generation = operationGeneration.current;
     setScanning(true);
     try {
       await clearPlaceCache();
-      await clearPendingPhotos();
-      setPending([]);
-      setPendingUrls((current) => {
-        Object.values(current).forEach((url) => URL.revokeObjectURL(url));
-        return {};
-      });
-      setUnplacedClusters([]);
+      if (generation !== operationGeneration.current) return;
       const refreshed: PhotoRecord[] = [];
       for (const photo of photosRef.current) {
         const file = originals[photo.id];
@@ -1110,11 +1150,14 @@ export function GlobeClient() {
           geocodeSource: undefined,
         });
       }
+      if (generation !== operationGeneration.current) return;
       setPhotos(refreshed);
-      await saveGlobeIndex(refreshed, stats ?? undefined);
+      if (!isDemo) await saveGlobeIndex(refreshed, stats ?? undefined);
+      if (generation !== operationGeneration.current) return;
       toast.success("已重新扫描定位缓存", {
-        description:
-          "EXIF GPS / 时间已重新提取，城市名将按最新二分法聚类重算。",
+        description: isDemo
+          ? "演示模式仅预览本次结果，不会写入真实相册。"
+          : "EXIF GPS / 时间已重新提取，城市名将按最新二分法聚类重算。",
       });
     } finally {
       setScanning(false);
@@ -1141,6 +1184,7 @@ export function GlobeClient() {
   }
 
   function loadDemo() {
+    operationGeneration.current += 1;
     window.clearTimeout(drawerTimer.current);
     resetUrls();
     setPhotos(demoPhotos);
@@ -1158,10 +1202,13 @@ export function GlobeClient() {
   }
 
   async function clearFootprint() {
+    const generation = ++operationGeneration.current;
     setClearing(true);
     try {
       await deleteGlobeFootprint();
+      if (generation !== operationGeneration.current) return;
       await clearPendingPhotos();
+      if (generation !== operationGeneration.current) return;
       setPending([]);
       setPendingUrls((current) => {
         Object.values(current).forEach((url) => URL.revokeObjectURL(url));
@@ -1477,7 +1524,9 @@ export function GlobeClient() {
           </div>
           <button
             type="button"
-            onClick={() => void rescanAll()}
+            onClick={() => {
+              void rescanAll();
+            }}
             data-testid="globe-rescan"
             className="grid h-8 w-8 place-items-center rounded-lg border border-white/12 bg-[#08120f]/72 text-white/45 shadow-lg backdrop-blur-xl transition-colors hover:text-white"
             title="重新扫描 / 刷新定位缓存"

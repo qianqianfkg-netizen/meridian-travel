@@ -17,7 +17,7 @@ export async function GET() {
       vision: ai.vision,
       tavily: ai.tavily,
       source: ai.source,
-      model: ai.model,
+      visionReady: ai.visionReady,
     },
     time: new Date().toISOString(),
   });

@@ -18,12 +18,15 @@ import path from "node:path";
  */
 
 const OVERRIDE_ENV = "MERIDIAN_DATA_DIR";
+const LEGACY_OVERRIDE_ENV = "DATA_DIR";
 const FALLBACK_DIRNAME = ".data";
 
 let cachedDir: string | null = null;
 
 function envOverride(): string | null {
-  const value = process.env[OVERRIDE_ENV]?.trim();
+  const value =
+    process.env[OVERRIDE_ENV]?.trim() ||
+    process.env[LEGACY_OVERRIDE_ENV]?.trim();
   return value ? value : null;
 }
 

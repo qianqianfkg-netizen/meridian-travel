@@ -191,7 +191,7 @@ export function TopNav() {
             }
             title={
               status?.configured
-                ? `AI 实时 · ${status.model ?? ""} · ${status.vision ? "Vision 已就绪" : "仅文本"}`
+                ? `AI 实时 · ${status.vision ? "Vision 已就绪" : "仅文本"}`
                 : "演示模式 · 点击配置 AI 引擎"
             }
           >

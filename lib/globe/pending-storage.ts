@@ -90,6 +90,12 @@ export async function clearPendingPhotos(): Promise<void> {
 }
 
 export async function removePendingPhotos(ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  const remove = new Set(ids);
+  const existing = await loadPendingPhotos();
+  const remaining = existing.filter((item) => !remove.has(item.fingerprint));
+  if (remaining.length === existing.length) return;
+  await savePendingPhotos(remaining);
   await Promise.all(
     ids.map((id) => del(pendingThumbKey(id)).catch(() => undefined)),
   );

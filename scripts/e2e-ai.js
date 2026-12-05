@@ -2,8 +2,10 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const { chromium } = require("playwright-core");
+const { createE2eSandbox, cleanupE2eSandbox } = require("./e2e-sandbox");
 
-const BASE = "http://127.0.0.1:3000";
+const SANDBOX = createE2eSandbox("ai");
+const BASE = process.env.BASE_URL ?? "http://127.0.0.1:3000";
 const MOCK_PORT = 4011;
 const MOCK_URL = `http://127.0.0.1:${MOCK_PORT}/v1`;
 
@@ -316,7 +318,7 @@ async function main() {
     // Remove the test-generated dossier so a real LLM cache is never
     // mistaken for mock output.
     try {
-      const cachePath = path.join(__dirname, "..", ".data", "briefings.json");
+      const cachePath = path.join(SANDBOX.dataDir, "briefings.json");
       const cache = JSON.parse(fs.readFileSync(cachePath, "utf8"));
       delete cache.entries?.["阿根廷"];
       fs.writeFileSync(cachePath, JSON.stringify(cache, null, 2));
@@ -328,9 +330,11 @@ async function main() {
   const failed = results.filter((result) => !result.ok);
   console.log(`\n${results.length - failed.length}/${results.length} passed`);
   if (failed.length) process.exitCode = 1;
+  cleanupE2eSandbox(SANDBOX.dir);
 }
 
 main().catch((error) => {
   console.error(error);
+  cleanupE2eSandbox(SANDBOX.dir);
   process.exit(1);
 });

@@ -35,12 +35,12 @@ import { haversineKm } from "@/lib/geo";
 import { coverFallback, firstTripImage } from "@/lib/cover";
 import {
   emitTripsUpdated,
+  LEGACY_STUDIO_TRIP_KEY,
+  mergeTrips,
   readLocalTrips,
   saveLocalTrip,
 } from "@/lib/trips-local";
 import { cn } from "@/lib/utils";
-
-const STUDIO_DRAFT_KEY = "meridian:studio:last-trip:v1";
 
 export function StudioClient({
   initialTrip,
@@ -61,6 +61,7 @@ export function StudioClient({
   const addEntity = useStudioStore((state) => state.addEntity);
   const markSaving = useStudioStore((state) => state.markSaving);
   const markSaved = useStudioStore((state) => state.markSaved);
+  const editRevision = useStudioStore((state) => state.editRevision);
   const [ticketOpen, setTicketOpen] = React.useState(false);
   const [ticketDay, setTicketDay] = React.useState(0);
   const [coverOpen, setCoverOpen] = React.useState(false);
@@ -68,7 +69,8 @@ export function StudioClient({
   useTripRouting();
 
   React.useEffect(() => {
-    setTrip(initialTrip);
+    const local = readLocalTrips().find((entry) => entry.id === initialTrip.id);
+    setTrip(local && local.updatedAt > initialTrip.updatedAt ? local : initialTrip);
   }, [initialTrip, setTrip]);
 
   // Journeys → Studio handoff via `?trip=<id>`: when the server could not see
@@ -77,13 +79,18 @@ export function StudioClient({
   React.useEffect(() => {
     const requested = new URLSearchParams(window.location.search).get("trip");
     if (!requested || requested === initialTrip.id) return;
-    const local = readLocalTrips().find((entry) => entry.id === requested);
-    if (!local) return;
+    const local = mergeTrips([initialTrip], readLocalTrips()).find(
+      (entry) => entry.id === requested,
+    );
+    if (!local) {
+      toast.error("未找到行程", { description: `没有找到 ID 为 ${requested} 的行程` });
+      return;
+    }
     setTrip(local);
     toast.message("已从浏览器缓存载入行程", {
       description: local.title,
     });
-  }, [initialTrip.id, setTrip]);
+  }, [initialTrip, setTrip]);
 
   /**
    * Briefing → Studio handoff.
@@ -150,6 +157,7 @@ export function StudioClient({
     if (saving) return;
     markSaving(true);
     const current = useStudioStore.getState().trip;
+    const requestRevision = useStudioStore.getState().editRevision;
     // Default cover: Day 1's first core attraction image, or the destination
     // SVG art when the trip has no images yet.
     const snapshotCover: CoverPreference =
@@ -169,16 +177,6 @@ export function StudioClient({
       updatedAt: new Date().toISOString(),
     };
 
-    // Always keep a browser-local snapshot, even when the server is offline.
-    try {
-      window.localStorage.setItem(STUDIO_DRAFT_KEY, JSON.stringify(payload));
-    } catch {
-      /* storage may be unavailable in private mode */
-    }
-    // Mirror into the list that「我的行囊」reads and notify same-tab listeners.
-    saveLocalTrip(payload);
-    emitTripsUpdated();
-
     try {
       const response = await fetch("/api/trips", {
         method: "POST",
@@ -192,23 +190,42 @@ export function StudioClient({
         throw new Error(body?.error ?? "保存失败");
       }
       const data = (await response.json()) as { trip: Trip };
-      saveLocalTrip(data.trip);
-      emitTripsUpdated();
-      markSaved(data.trip);
-      toast.success("行程已保存", {
-        description:
-          storageMode === "supabase"
-            ? "已同步到 Supabase trip_projects · 已写入 localStorage（我的行囊立即可见）"
-            : "已写入 .data/trips.json · 已写入 localStorage（我的行囊立即可见）",
-      });
-    } catch (error) {
+      const applied = markSaved(data.trip, payload.id, requestRevision);
+      const localWrite = saveLocalTrip(applied ? data.trip : current);
+      if (localWrite.ok) emitTripsUpdated();
+      if (!applied) {
+        markSaving(false);
+        toast.message("保存已完成，但期间有新编辑", {
+          description: "云端回包未覆盖新草稿，请再次保存。",
+        });
+        return;
+      }
       markSaving(false);
-      toast.error(error instanceof Error ? error.message : "保存失败", {
-        description:
-          "行程已保存在浏览器 localStorage，「我的行囊」仍可立即看到；稍后可重试云端同步。",
+      toast.success("已同步云端", {
+        description: localWrite.ok
+          ? "行程已写入服务器并保存在本机，我的行囊可立即查看。"
+          : "行程已写入服务器，但本机存储失败；请检查浏览器存储空间。",
+      });
+      if (!localWrite.ok) {
+        toast.error("仅同步云端", { description: localWrite.error });
+      }
+      return;
+    } catch (error) {
+      const localWrite = saveLocalTrip(payload);
+      if (localWrite.ok) emitTripsUpdated();
+      markSaving(false);
+      const message = error instanceof Error ? error.message : "保存失败";
+      if (!localWrite.ok) {
+        toast.error("保存失败，请检查存储空间或网络", {
+          description: `${message}；${localWrite.error ?? "本机存储失败"}`,
+        });
+        return;
+      }
+      toast.error("仅保存在本机", {
+        description: `${message}；已写入本机，稍后可重试云端同步。`,
       });
     }
-  }, [markSaved, markSaving, saving, storageMode]);
+  }, [markSaved, markSaving, saving]);
 
   React.useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

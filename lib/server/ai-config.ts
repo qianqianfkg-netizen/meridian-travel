@@ -5,8 +5,6 @@ import {
   DEFAULT_AI_BASE_URL,
   clampRuntimeField,
   isDeepSeekBaseUrl,
-  maskSecret,
-  providerHostFor,
   suggestedModelFor,
   type AiRuntimeConfig,
 } from "@/lib/ai-runtime";
@@ -41,12 +39,103 @@ export type ResolvedAiConfig = {
 
 const RUNTIME_FILE = "ai-runtime.json";
 
-function isValidBaseUrl(value: string): boolean {
+function parseIpv4(host: string): number[] | null {
+  if (!/^[0-9.]+$/.test(host)) return null;
+  const parts = host.split(".");
+  if (parts.length > 4 || parts.some((part) => part.length === 0)) return null;
+  const numbers: number[] = [];
+  for (const [index, part] of parts.entries()) {
+    let value: number;
+    if (/^0[xX][0-9a-fA-F]+$/.test(part)) {
+      value = Number.parseInt(part.slice(2), 16);
+    } else if (/^0[0-7]+$/.test(part)) {
+      value = Number.parseInt(part.slice(1), 8);
+    } else if (/^\d+$/.test(part)) {
+      value = Number.parseInt(part, 10);
+    } else {
+      return null;
+    }
+    if (!Number.isSafeInteger(value) || value < 0 || value > 255) return null;
+    if (index === parts.length - 1 && value > 255) return null;
+    numbers.push(value);
+  }
+  while (numbers.length < 4) numbers.push(0);
+  return numbers;
+}
+
+function isBlockedIpv4(host: string): boolean {
+  const ip = parseIpv4(host);
+  if (!ip) return false;
+  const [a = 0, b = 0] = ip;
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    a === 169 && b === 254 ||
+    a === 172 && b >= 16 && b <= 31 ||
+    a === 192 && b === 168 ||
+    a === 100 && b >= 64 && b <= 127 ||
+    a === 192 && b === 0 ||
+    a === 198 && (b === 18 || b === 19) ||
+    a >= 224
+  );
+}
+
+function isBlockedIpv6(host: string): boolean {
+  const value = host.replace(/^\[|\]$/g, "").toLowerCase();
+  if (value === "::" || value === "::1") return true;
+  if (value.startsWith("fc") || value.startsWith("fd")) return true;
+  if (value.startsWith("fe8") || value.startsWith("fe9") || value.startsWith("fea") || value.startsWith("feb")) {
+    return true;
+  }
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(value);
+  if (mapped) return isBlockedIpv4(mapped[1] ?? "");
+  return false;
+}
+
+function isBlockedHost(host: string): boolean {
+  const normalized = host.toLowerCase().replace(/\.$/, "");
+  if (normalized === "localhost" || normalized.endsWith(".localhost")) return true;
+  if (isBlockedIpv4(normalized)) return true;
+  if (normalized.includes(":")) return isBlockedIpv6(normalized);
+  return false;
+}
+
+function isValidBaseUrl(value: string, allowLocal = false): boolean {
   try {
     const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:";
+    const localDevelopment = process.env.NODE_ENV !== "production";
+    const httpsOnly = !allowLocal || !localDevelopment;
+    if (url.protocol !== "https:" && !(httpsOnly === false && url.protocol === "http:")) {
+      return false;
+    }
+    if (url.username || url.password) return false;
+    const host = url.hostname;
+    if (httpsOnly === false && url.protocol === "http:") {
+      return host === "localhost" || host === "127.0.0.1" || host === "::1";
+    }
+    if (isBlockedHost(host)) return false;
+    return true;
   } catch {
     return false;
+  }
+}
+
+export function assertSafeCustomBaseUrl(value: string): void {
+  if (!isValidBaseUrl(value, true)) {
+    throw new AiConfigError("INVALID_BASE_URL", "baseUrl 不是允许的外连地址");
+  }
+}
+
+export const SAFE_FETCH_INIT = { redirect: "error" } as const;
+
+export class AiConfigError extends Error {
+  code: string;
+  status: number;
+  constructor(code: string, message: string, status = 400) {
+    super(message);
+    this.code = code;
+    this.status = status;
   }
 }
 
@@ -156,11 +245,23 @@ export async function resolveAiConfig(): Promise<ResolvedAiConfig> {
   const headerConfig = readHeaderRuntimeConfig();
   const runtime = mergeRuntime(await readRuntime(), headerConfig);
 
-  const apiKey = runtime?.apiKey?.trim() || process.env.LLM_API_KEY?.trim();
-  const baseUrl =
-    runtime?.baseUrl?.trim() ||
-    process.env.LLM_BASE_URL?.trim() ||
-    DEFAULT_AI_BASE_URL;
+  const runtimeKey = runtime?.apiKey?.trim();
+  const runtimeBaseUrl = runtime?.baseUrl?.trim() || DEFAULT_AI_BASE_URL;
+  const envBaseUrl = process.env.LLM_BASE_URL?.trim() || DEFAULT_AI_BASE_URL;
+  const envKey = process.env.LLM_API_KEY?.trim();
+  assertSafeCustomBaseUrl(envBaseUrl);
+  assertSafeCustomBaseUrl(runtimeBaseUrl);
+  const baseUrl = runtime?.baseUrl?.trim() || envBaseUrl;
+  // A custom endpoint must never inherit the server's shared key: the key is
+  // bound to the trusted default endpoint and would otherwise be exfiltrated.
+  const usesCustomBaseUrl = baseUrl !== DEFAULT_AI_BASE_URL;
+  if (usesCustomBaseUrl && !runtimeKey) {
+    throw new AiConfigError(
+      "MISSING_BYOK_API_KEY",
+      "自定义 baseUrl 必须同时提供对应的 API Key",
+    );
+  }
+  const apiKey = runtimeKey || (usesCustomBaseUrl ? undefined : envKey);
   const model =
     runtime?.model?.trim() ||
     process.env.LLM_MODEL?.trim() ||
@@ -173,11 +274,9 @@ export async function resolveAiConfig(): Promise<ResolvedAiConfig> {
   const tavilyKey =
     runtime?.tavilyKey?.trim() || process.env.TAVILY_API_KEY?.trim() || undefined;
 
-  const runtimeKey = runtime?.apiKey?.trim();
-  const envKey = process.env.LLM_API_KEY?.trim();
   const source: ResolvedAiConfig["source"] = runtimeKey
     ? "runtime"
-    : envKey
+    : apiKey
       ? "env"
       : "none";
 
@@ -198,22 +297,18 @@ export async function getAiStatus(): Promise<AiEngineStatus> {
     vision: Boolean(config.apiKey && config.visionModel),
     tavily: Boolean(config.tavilyKey),
     source: config.source,
-    baseUrl: config.baseUrl,
-    model: config.model,
-    visionModel: config.visionModel,
-    keyHint: maskSecret(config.apiKey),
-    provider: providerHostFor(config.baseUrl),
+    visionReady: Boolean(config.apiKey && config.visionModel),
   };
 }
 
 export async function saveAiConfig(input: AiConfigInput): Promise<AiEngineStatus> {
-  // Cache whatever the browser forwarded as well, so warm instances (and
-  // server-to-server callers) keep working without the headers.
   const current = mergeRuntime(await readRuntime(), readHeaderRuntimeConfig()) ?? {};
   const next: AiRuntimeConfig = { ...current };
 
   if (input.baseUrl !== undefined && input.baseUrl !== "") {
-    next.baseUrl = input.baseUrl.replace(/\/+$/, "");
+    const baseUrl = input.baseUrl.replace(/\/+$/, "");
+    assertSafeCustomBaseUrl(baseUrl);
+    next.baseUrl = baseUrl;
   }
   if (input.model !== undefined && input.model !== "") next.model = input.model;
   if (input.visionModel !== undefined && input.visionModel !== "") {
@@ -221,6 +316,12 @@ export async function saveAiConfig(input: AiConfigInput): Promise<AiEngineStatus
   }
   if (input.apiKey) next.apiKey = input.apiKey;
   if (input.tavilyKey) next.tavilyKey = input.tavilyKey;
+  if (next.baseUrl && next.baseUrl !== DEFAULT_AI_BASE_URL && !next.apiKey) {
+    throw new AiConfigError(
+      "MISSING_BYOK_API_KEY",
+      "自定义 baseUrl 必须同时提供对应的 API Key",
+    );
+  }
   next.updatedAt = new Date().toISOString();
 
   await writeDataFileAtomic(RUNTIME_FILE, JSON.stringify(next, null, 2));

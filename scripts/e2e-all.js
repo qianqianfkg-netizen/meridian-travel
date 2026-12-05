@@ -4,9 +4,9 @@
  * Runs every suite in order against the already-running production server:
  *   baseline → briefing → atoms → studio/journeys → globe → AI fallback → security
  *
- * It snapshots nothing: it always restores `scripts/fixtures/trips.seed.json`
- * before the run and again in `finally`, so `.data/trips.json` ends in the
- * canonical 17-node Kyoto seed state even if a suite crashes midway.
+ * The production server must be started with MERIDIAN_DATA_DIR pointing at a
+ * dedicated sandbox; this runner seeds only that sandbox and never touches the
+ * repository's working `.data/` directory.
  *
  * Usage:
  *   pnpm build && pnpm start
@@ -17,11 +17,16 @@
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
+const {
+  createE2eSandbox,
+  cleanupE2eSandbox,
+} = require("./e2e-sandbox");
 
 const BASE = process.env.BASE_URL ?? "http://127.0.0.1:3000";
 const ROOT = path.resolve(__dirname, "..");
-const TRIPS_FILE = path.join(ROOT, ".data", "trips.json");
 const SEED_FILE = path.join(__dirname, "fixtures", "trips.seed.json");
+const SANDBOX = createE2eSandbox("all");
+const TRIPS_FILE = path.join(SANDBOX.dataDir, "trips.json");
 
 const SUITES = [
   { file: "e2e.js", label: "基线回归", timeout: 10 * 60_000 },
@@ -84,6 +89,19 @@ function restoreSeed(stage) {
 }
 
 async function main() {
+  if (!process.env.MERIDIAN_DATA_DIR) {
+    console.error(
+      "✗ MERIDIAN_DATA_DIR is required. Start the production server with an isolated data directory, e.g.:\n" +
+        "    MERIDIAN_DATA_DIR=/tmp/meridian-e2e-<id>/.data pnpm start",
+    );
+    process.exit(1);
+  }
+  if (path.resolve(process.env.MERIDIAN_DATA_DIR) !== path.resolve(SANDBOX.dataDir)) {
+    console.error(
+      `✗ MERIDIAN_DATA_DIR must equal the runner's sandbox: ${SANDBOX.dataDir}`,
+    );
+    process.exit(1);
+  }
   if (!fs.existsSync(SEED_FILE)) {
     console.error(`✗ missing seed fixture: ${SEED_FILE}`);
     process.exit(1);
@@ -121,7 +139,7 @@ async function main() {
       const result = spawnSync(process.execPath, [script], {
         cwd: ROOT,
         stdio: "inherit",
-        env: { ...process.env, BASE_URL: BASE },
+        env: { ...SANDBOX.env, BASE_URL: BASE },
         timeout: suite.timeout,
         killSignal: "SIGTERM",
       });
@@ -163,9 +181,11 @@ async function main() {
   );
 
   if (passed !== summary.length) process.exitCode = 1;
+  cleanupE2eSandbox(SANDBOX.dir);
 }
 
 main().catch((error) => {
   console.error(error);
+  cleanupE2eSandbox(SANDBOX.dir);
   process.exit(1);
 });

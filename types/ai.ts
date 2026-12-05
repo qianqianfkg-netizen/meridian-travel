@@ -17,11 +17,7 @@ export const AiEngineStatusSchema = z.object({
   vision: z.boolean(),
   tavily: z.boolean(),
   source: AiConfigSourceSchema,
-  baseUrl: z.string().optional(),
-  model: z.string().optional(),
-  visionModel: z.string().optional(),
-  keyHint: z.string().optional(),
-  provider: z.string().optional(),
+  visionReady: z.boolean().optional(),
 });
 export type AiEngineStatus = z.infer<typeof AiEngineStatusSchema>;
 

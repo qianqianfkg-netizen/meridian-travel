@@ -15,7 +15,7 @@ import {
  * 204-case E2E suite 100% green without any test changes.
  */
 const AI_PATH_PATTERNS = [
-  /^\/api\/briefing\/?$/,
+  /^\/api\/briefing(?:\/|$)/,
   /^\/api\/atoms(?:\/|$)/,
   /^\/api\/ocr(?:\/|$)/,
   /^\/api\/ai\/test\/?$/,
@@ -27,10 +27,9 @@ function needsPasscode(pathname: string, method: string): boolean {
   if (AI_PATH_PATTERNS.some((pattern) => pattern.test(pathname))) {
     return true;
   }
-  // Trip writes (POST/DELETE /api/trips and nested updates) touch the cloud
-  // store and therefore require the passcode.
+  // With a passcode configured, private trip reads and writes are gated.
   if (pathname === "/api/trips" || pathname.startsWith("/api/trips/")) {
-    return WRITE_METHODS.has(method);
+    return true;
   }
   // Runtime AI key configuration can burn quota / mutate the server, so its
   // write verbs are gated too.

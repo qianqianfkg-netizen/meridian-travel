@@ -143,6 +143,8 @@ type StudioState = {
   routing: boolean;
   dirty: boolean;
   saving: boolean;
+  editRevision: number;
+  savedRevision: number;
   setTrip: (trip: Trip) => void;
   setSelectedDay: (day: number) => void;
   selectEntity: (id: string | null) => void;
@@ -180,7 +182,7 @@ type StudioState = {
   setRouting: (routing: boolean) => void;
   extendTrip: () => void;
   markSaving: (saving: boolean) => void;
-  markSaved: (trip: Trip) => void;
+  markSaved: (trip: Trip, tripId: string, revision: number) => boolean;
 };
 
 const placeholderTrip: Trip = {
@@ -216,6 +218,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   routing: false,
   dirty: false,
   saving: false,
+  editRevision: 0,
+  savedRevision: 0,
 
   setTrip: (trip) =>
     set({
@@ -229,6 +233,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       dayLegs: {},
       dayRoutes: {},
       dirty: false,
+      editRevision: 0,
+      savedRevision: 0,
     }),
 
   setSelectedDay: (day) =>
@@ -253,12 +259,14 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         subtitle: subtitle ?? state.trip.subtitle,
       },
       dirty: true,
+      editRevision: get().editRevision + 1,
     })),
 
   updateTripMeta: (patch) =>
     set((state) => ({
       trip: { ...state.trip, ...patch },
       dirty: true,
+      editRevision: get().editRevision + 1,
     })),
 
   updateTripDates: (startDate, endDate) => {
@@ -303,6 +311,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       dayLegs: {},
       dayRoutes: {},
       dirty: true,
+      editRevision: get().editRevision + 1,
     });
     return true;
   },
@@ -311,6 +320,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     set((state) => ({
       trip: { ...state.trip, cover },
       dirty: true,
+      editRevision: get().editRevision + 1,
     })),
 
   addEntity: (entityId, dayIndex) => {
@@ -372,6 +382,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       activeEntityId: entity.id,
       activeItemId: item.id,
       dirty: true,
+      editRevision: get().editRevision + 1,
     });
   },
 
@@ -403,6 +414,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       },
       activeEntityId: added[0]?.id ?? state.activeEntityId,
       dirty: true,
+      editRevision: get().editRevision + 1,
     });
     return added.length;
   },
@@ -483,6 +495,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       activeEntityId: importedEntityIds.at(0) ?? state.activeEntityId,
       activeItemId: working.at(-1)?.id ?? state.activeItemId,
       dirty: true,
+      editRevision: get().editRevision + 1,
     });
     return { entities: newEntities.length, items: itemsAdded, day };
   },
@@ -526,6 +539,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       selectedDay: day,
       activeItemId: item.id,
       dirty: true,
+      editRevision: get().editRevision + 1,
     });
   },
 
@@ -558,6 +572,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       activeItemId: itemId,
       activeEntityId: item.entityId ?? state.activeEntityId,
       dirty: true,
+      editRevision: get().editRevision + 1,
     });
   },
 
@@ -571,6 +586,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       activeItemId:
         state.activeItemId === itemId ? null : state.activeItemId,
       dirty: true,
+      editRevision: get().editRevision + 1,
     });
   },
 
@@ -584,6 +600,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         ),
       },
       dirty: true,
+      editRevision: get().editRevision + 1,
     });
   },
 
@@ -642,6 +659,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         },
         selectedDay: target,
         dirty: true,
+        editRevision: get().editRevision + 1,
       });
       return existing.id;
     }
@@ -689,6 +707,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       trip: { ...state.trip, items: [...items, item] },
       selectedDay: target,
       dirty: true,
+      editRevision: get().editRevision + 1,
     });
     return id;
   },
@@ -712,6 +731,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         ),
       },
       dirty: true,
+      editRevision: get().editRevision + 1,
     });
   },
 
@@ -740,6 +760,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         ),
       },
       dirty: true,
+      editRevision: get().editRevision + 1,
     });
   },
 
@@ -847,16 +868,23 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       },
       selectedDay: dayCount - 1,
       dirty: true,
+      editRevision: get().editRevision + 1,
     });
   },
 
   markSaving: (saving) => set({ saving }),
-  markSaved: (trip) =>
-    set({
-      trip,
-      dirty: false,
-      saving: false,
-    }),
+  markSaved: (trip, tripId, revision) => {
+    const state = get();
+    if (
+      state.trip.id !== tripId ||
+      state.savedRevision >= revision ||
+      state.editRevision !== revision
+    ) {
+      return false;
+    }
+    set({ trip, dirty: false, saving: false, savedRevision: revision });
+    return true;
+  },
 }));
 
 export function itemsForDay(trip: Trip, day: number) {

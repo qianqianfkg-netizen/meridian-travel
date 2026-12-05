@@ -1,5 +1,5 @@
 import { z, type ZodType } from "zod";
-import { resolveAiConfig } from "@/lib/server/ai-config";
+import { resolveAiConfig, SAFE_FETCH_INIT } from "@/lib/server/ai-config";
 import { isDeepSeekBaseUrl } from "@/lib/ai-runtime";
 import type { AiResearchHit } from "@/types/ai";
 
@@ -460,6 +460,7 @@ async function callOnce<T>(
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(args.timeoutMs ?? 45_000),
+      ...SAFE_FETCH_INIT,
     });
   } catch (error) {
     throw new LlmRequestError(

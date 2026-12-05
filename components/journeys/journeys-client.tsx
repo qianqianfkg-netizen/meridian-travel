@@ -34,7 +34,8 @@ import {
   LOCAL_TRIPS_KEY,
   TRIPS_UPDATED_EVENT,
   emitTripsUpdated,
-  mergeTrips,
+  mergeTripsWithTombstones,
+  readDeleteTombstones,
   readLocalTrips,
   removeLocalTrip,
   saveLocalTrip,
@@ -508,7 +509,7 @@ export function JourneysClient({
   const remoteRef = React.useRef<Trip[]>(initialTrips);
 
   const applyLocalMerge = React.useCallback(() => {
-    setTrips(mergeTrips(remoteRef.current, readLocalTrips()));
+    setTrips(mergeTripsWithTombstones(remoteRef.current, readLocalTrips()));
   }, []);
 
   const refreshTrips = React.useCallback(async () => {
@@ -528,7 +529,7 @@ export function JourneysClient({
   // Never let a failed/empty server list hide trips saved in this browser.
   React.useEffect(() => {
     remoteRef.current = initialTrips;
-    setTrips(mergeTrips(initialTrips, readLocalTrips()));
+    setTrips(mergeTripsWithTombstones(initialTrips, readLocalTrips()));
     void refreshTrips();
   }, [initialTrips, refreshTrips]);
 
@@ -566,7 +567,7 @@ export function JourneysClient({
   React.useEffect(() => {
     const id = new URLSearchParams(window.location.search).get("preview");
     if (!id) return;
-    const match = mergeTrips(remoteRef.current, readLocalTrips()).find(
+    const match = mergeTripsWithTombstones(remoteRef.current, readLocalTrips()).find(
       (trip) => trip.id === id,
     );
     if (match) setPreviewTrip(match);
@@ -592,13 +593,15 @@ export function JourneysClient({
         cover,
         updatedAt: new Date().toISOString(),
       };
+      const requestGeneration = readDeleteTombstones().length;
       const response = await fetch(`/api/trips/${coverTrip.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ trip }),
+        body: JSON.stringify({ patch: { cover, updatedAt: trip.updatedAt } }),
       });
       if (!response.ok) throw new Error("封面保存失败");
       const data = (await response.json()) as { trip: Trip };
+      if (requestGeneration !== readDeleteTombstones().length) return;
       saveLocalTrip(data.trip);
       remoteRef.current = remoteRef.current.map((entry) =>
         entry.id === data.trip.id ? data.trip : entry,
@@ -631,13 +634,15 @@ export function JourneysClient({
     setStatusBusy(trip.id);
     try {
       const next: Trip = { ...trip, status, updatedAt: new Date().toISOString() };
+      const requestGeneration = readDeleteTombstones().length;
       const response = await fetch(`/api/trips/${trip.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ trip: next }),
+        body: JSON.stringify({ patch: { status, updatedAt: next.updatedAt } }),
       });
       if (!response.ok) throw new Error("状态更新失败");
       const data = (await response.json()) as { trip: Trip };
+      if (requestGeneration !== readDeleteTombstones().length) return;
       saveLocalTrip(data.trip);
       remoteRef.current = remoteRef.current.map((entry) =>
         entry.id === data.trip.id ? data.trip : entry,

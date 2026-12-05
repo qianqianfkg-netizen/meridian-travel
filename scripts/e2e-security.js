@@ -21,6 +21,11 @@
  */
 
 const { chromium } = require("playwright-core");
+const {
+  createE2eSandbox,
+  cleanupE2eSandbox,
+  temporaryPasscode,
+} = require("./e2e-sandbox");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -28,11 +33,13 @@ const path = require("node:path");
 const BASE = process.env.BASE_URL ?? "http://127.0.0.1:3000";
 const PROTECTED_PORT = Number(process.env.SECURITY_PORT ?? 3101);
 const PROTECTED = `http://127.0.0.1:${PROTECTED_PORT}`;
-const PASSCODE = process.env.E2E_PASSCODE ?? "meridian-e2e-passcode-9f3c";
+const PASSCODE = process.env.E2E_PASSCODE ?? temporaryPasscode();
 const CHROME =
   process.env.CHROME_PATH ??
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const RUNTIME_FILE = path.join(process.cwd(), ".data", "ai-runtime.json");
+const SANDBOX = createE2eSandbox("security");
+const RUNTIME_FILE = path.join(SANDBOX.dataDir, "ai-runtime.json");
+const SEED_FILE = path.join(__dirname, "fixtures", "trips.seed.json");
 const NEXT_BIN = path.join(process.cwd(), "node_modules", ".bin", "next");
 
 const results = [];
@@ -130,11 +137,6 @@ async function main() {
   );
 
   /* ---------------- 2. spawn protected server ---------------- */
-  const runtimeBackup = fs.existsSync(RUNTIME_FILE)
-    ? fs.readFileSync(RUNTIME_FILE)
-    : null;
-  if (runtimeBackup) fs.rmSync(RUNTIME_FILE, { force: true });
-
   const logs = [];
   const server = spawn(
     NEXT_BIN,
@@ -142,7 +144,7 @@ async function main() {
     {
       cwd: process.cwd(),
       env: {
-        ...process.env,
+        ...SANDBOX.env,
         APP_ACCESS_PASSCODE: PASSCODE,
         API_RATE_LIMIT_PER_MIN: "5",
         LLM_API_KEY: "",
@@ -223,8 +225,8 @@ async function main() {
 
     const tripsRead = await request(`${PROTECTED}/api/trips`);
     record(
-      "protected GET /api/trips · read stays open",
-      tripsRead.status === 200 && Array.isArray(tripsRead.data?.trips),
+      "protected GET /api/trips · blocked without credentials",
+      tripsRead.status === 401 && tripsRead.data?.error === "PASSCODE_REQUIRED",
       `status=${tripsRead.status}`,
     );
 
@@ -298,7 +300,8 @@ async function main() {
       JSON.stringify(unlockedStatus.data),
     );
 
-    const seedTrip = tripsRead.data?.trips?.find(
+    const seedTrips = JSON.parse(fs.readFileSync(SEED_FILE, "utf8"));
+    const seedTrip = seedTrips.find(
       (trip) => trip.id === "trip-kyoto-autumn",
     );
     if (!seedTrip) throw new Error("seed trip trip-kyoto-autumn not found");
@@ -338,6 +341,7 @@ async function main() {
     );
     const afterDelete = await request(
       `${PROTECTED}/api/trips/${encodeURIComponent(testTrip.id)}`,
+      { cookie: cookieHeader },
     );
     record(
       "session cookie unlocks DELETE /api/trips/:id",
@@ -553,10 +557,7 @@ async function main() {
     }
     if (browser) await browser.close().catch(() => undefined);
     await stopServer(server);
-    if (runtimeBackup) {
-      fs.mkdirSync(path.dirname(RUNTIME_FILE), { recursive: true });
-      fs.writeFileSync(RUNTIME_FILE, runtimeBackup, { mode: 0o600 });
-    }
+    cleanupE2eSandbox(SANDBOX.dir);
   }
 
   const failed = results.filter((result) => !result.ok);
@@ -569,5 +570,6 @@ async function main() {
 
 main().catch((error) => {
   console.error(error);
+  cleanupE2eSandbox(SANDBOX.dir);
   process.exit(1);
 });

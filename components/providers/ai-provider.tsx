@@ -28,8 +28,6 @@ import { cn } from "@/lib/utils";
 import {
   isDeepSeekBaseUrl,
   isDefaultModelPreset,
-  maskSecret,
-  providerHostFor,
   suggestedModelFor,
 } from "@/lib/ai-runtime";
 import {
@@ -57,6 +55,9 @@ export function useAi() {
   return context;
 }
 
+const SERVER_RUNTIME_CONFIG_ROUTE_ENABLED =
+  process.env.NEXT_PUBLIC_ENABLE_SERVER_AI_CONFIG === "true";
+
 const emptyStatus: AiEngineStatus = {
   configured: false,
   vision: false,
@@ -83,22 +84,18 @@ function mergeStatusWithClient(
   if (!server || !runtime) return server;
 
   const apiKey = runtime.apiKey?.trim();
-  const baseUrl = runtime.baseUrl?.trim() || server.baseUrl;
-  const model = runtime.model?.trim() || server.model;
-  const visionModel = runtime.visionModel?.trim() || server.visionModel;
+  const model = runtime.model?.trim();
+  const visionModel = runtime.visionModel?.trim();
   const tavilyKey = runtime.tavilyKey?.trim();
 
   return {
     ...server,
     configured: Boolean(apiKey) || server.configured,
-    vision: Boolean(apiKey && visionModel) || server.vision,
+    vision: Boolean(apiKey && (visionModel || model)) || server.vision,
     tavily: Boolean(tavilyKey) || server.tavily,
     source: apiKey ? "runtime" : server.source,
-    baseUrl,
-    model,
-    visionModel,
-    keyHint: maskSecret(apiKey) ?? server.keyHint,
-    provider: providerHostFor(baseUrl) ?? server.provider,
+    visionReady:
+      Boolean(apiKey && (visionModel || model)) || Boolean(server.visionReady),
   };
 }
 
@@ -170,13 +167,14 @@ function AiSettingsDialog({
 
   React.useEffect(() => {
     if (!open) return;
-    setBaseUrl(status?.baseUrl ?? "");
-    setModel(status?.model ?? "");
-    setVisionModel(status?.visionModel ?? "");
+    const runtime = readClientAiRuntime();
+    setBaseUrl(runtime?.baseUrl ?? "");
+    setModel(runtime?.model ?? "");
+    setVisionModel(runtime?.visionModel ?? "");
     setApiKey("");
     setTavilyKey("");
     setTestResult(null);
-  }, [open, status]);
+  }, [open]);
 
   const configured = Boolean(status?.configured);
   const suggestedModel = suggestedModelFor(baseUrl);
@@ -202,37 +200,37 @@ function AiSettingsDialog({
     const persistedBaseUrl = baseUrl.trim();
     const persistedModel = model.trim() || suggestedModelFor(persistedBaseUrl);
     const persistedVision = visionModel.trim();
-    const response = await fetch("/api/ai/config", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        baseUrl: persistedBaseUrl || undefined,
-        model: persistedModel || undefined,
-        visionModel: persistedVision || undefined,
-        apiKey: apiKey.trim() || undefined,
-        tavilyKey: tavilyKey.trim() || undefined,
-      }),
-    });
-    const data = (await response.json()) as
-      | AiEngineStatus
-      | { error?: string };
-    if (!response.ok) {
-      throw new Error(
-        "error" in data ? data.error ?? "保存失败" : "保存失败",
-      );
-    }
-    const saved = data as AiEngineStatus;
-    // Keep the BYOK config in the browser so it survives serverless cold
-    // starts; the fetch wrapper forwards it on every AI request.
-    saveClientAiRuntime({
-      baseUrl: saved.baseUrl ?? persistedBaseUrl,
-      model: saved.model ?? persistedModel,
-      visionModel: saved.visionModel ?? persistedVision,
+    const nextClientRuntime = {
+      baseUrl: persistedBaseUrl,
+      model: persistedModel,
+      visionModel: persistedVision,
       apiKey: apiKey.trim() || undefined,
       tavilyKey: tavilyKey.trim() || undefined,
-    });
+    };
+    if (SERVER_RUNTIME_CONFIG_ROUTE_ENABLED) {
+      const response = await fetch("/api/ai/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          baseUrl: persistedBaseUrl || undefined,
+          model: persistedModel || undefined,
+          visionModel: persistedVision || undefined,
+          apiKey: apiKey.trim() || undefined,
+          tavilyKey: tavilyKey.trim() || undefined,
+        }),
+      });
+      const data = (await response.json()) as
+        | AiEngineStatus
+        | { error?: string };
+      if (!response.ok) {
+        throw new Error(
+          "error" in data ? data.error ?? "保存失败" : "保存失败",
+        );
+      }
+    }
+    saveClientAiRuntime(nextClientRuntime);
     await refresh();
-    return saved;
+    return null;
   }
 
   async function saveAndTest() {
@@ -240,8 +238,8 @@ function AiSettingsDialog({
     setTesting(true);
     setTestResult(null);
     try {
-      const next = await persist();
-      if (!next?.configured) {
+      await persist();
+      if (!status && !readClientAiRuntime()?.apiKey?.trim()) {
         setTestResult({
           ok: false,
           message: "还没有可用的 API Key。保存后仍需填入 Key 才会启用实时引擎。",
@@ -286,10 +284,13 @@ function AiSettingsDialog({
     setSaving(true);
     try {
       clearClientAiRuntime();
-      await fetch("/api/ai/config", { method: "DELETE" });
+      if (SERVER_RUNTIME_CONFIG_ROUTE_ENABLED) {
+        const response = await fetch("/api/ai/config", { method: "DELETE" });
+        if (!response.ok) throw new Error("清除服务端配置失败");
+      }
       await refresh();
       toast.success("已清除本机运行时配置", {
-        description: "浏览器缓存与服务端 /tmp 缓存均已清空；环境变量仍然有效。",
+        description: "浏览器中的 BYOK 配置已清空；环境变量仍然有效。",
       });
       setTestResult(null);
     } catch {
@@ -340,7 +341,7 @@ function AiSettingsDialog({
               </p>
               <p className="mt-0.5 truncate font-mono text-[8px] text-muted-foreground">
                 {configured
-                  ? `${sourceLabel(status?.source ?? "none")} · ${status?.provider ?? ""} · ${status?.model ?? ""}`
+                  ? `${sourceLabel(status?.source ?? "none")} · 已就绪`
                   : "所有生成接口将使用内置高质量演示内容。填入 Key 后立即切换。"}
               </p>
             </div>
@@ -373,7 +374,7 @@ function AiSettingsDialog({
               label="LLM_API_KEY"
               hint={
                 configured
-                  ? `当前：${status?.keyHint ?? "已配置"} · 留空则保持不变`
+                  ? "当前：已配置 · 留空则保持不变"
                   : "保存在浏览器 localStorage，随请求 Header 透传（BYOK）"
               }
             >

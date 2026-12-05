@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
+import { AiConfigError } from "@/lib/server/ai-config";
 import {
   aiErrorMessage,
   LlmNotConfiguredError,
@@ -25,6 +26,9 @@ function classify(error: unknown): {
 } {
   if (error instanceof ZodError) {
     return { status: 422, stage: "Schema", code: "VALIDATION_FAILED" };
+  }
+  if (error instanceof AiConfigError) {
+    return { status: error.status, stage: "Config", code: error.code };
   }
   if (error instanceof LlmNotConfiguredError) {
     return { status: 503, stage: "Config", code: error.code };
@@ -78,6 +82,12 @@ export function aiErrorPayload(error: unknown): AiErrorPayload {
         stage: "Schema",
         details: error.flatten(),
       },
+    };
+  }
+  if (error instanceof AiConfigError) {
+    return {
+      status: error.status,
+      body: { error: error.message, code: error.code, stage: "Config" },
     };
   }
   const info = aiErrorMessage(error);

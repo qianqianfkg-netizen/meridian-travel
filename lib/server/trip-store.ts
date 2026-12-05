@@ -48,18 +48,18 @@ function serialise<T>(task: () => Promise<T>): Promise<T> {
 async function ensureFile(): Promise<Trip[]> {
   await ensureDataDir();
   const raw = await readDataFile(TRIPS_FILE);
-  if (raw) {
+  if (raw !== null) {
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(raw) as unknown;
-      if (!Array.isArray(parsed)) throw new Error("Invalid trips file");
-      const trips = parsed
-        .map((entry) => TripSchema.safeParse(entry))
-        .filter((entry) => entry.success)
-        .map((entry) => entry.data);
-      if (trips.length > 0) return trips;
+      parsed = JSON.parse(raw) as unknown;
     } catch {
-      /* fall through and re-seed */
+      throw new Error("Invalid trips file");
     }
+    if (!Array.isArray(parsed)) throw new Error("Invalid trips file");
+    return parsed
+      .map((entry) => TripSchema.safeParse(entry))
+      .filter((entry) => entry.success)
+      .map((entry) => entry.data);
   }
   const trips = seedTrips();
   await writeDataFileAtomic(TRIPS_FILE, JSON.stringify(trips, null, 2));
@@ -182,24 +182,26 @@ export async function upsertTrip(trip: Trip): Promise<Trip> {
 }
 
 export async function deleteTrip(id: string): Promise<boolean> {
+  let cloudDeleted = false;
   if (storeMode() === "supabase") {
     for (const table of TRIP_TABLES) {
       try {
         await supabaseRequest(`${table}?id=eq.${encodeURIComponent(id)}`, {
           method: "DELETE",
         });
-        return true;
+        cloudDeleted = true;
       } catch (error) {
         console.warn(`[store] Supabase delete failed on ${table}`, error);
       }
     }
   }
 
-  return serialise(async () => {
+  const fileDeleted = await serialise(async () => {
     const trips = await ensureFile();
     const next = trips.filter((trip) => trip.id !== id);
     if (next.length === trips.length) return false;
     await writeFile(next);
     return true;
   });
+  return cloudDeleted || fileDeleted;
 }

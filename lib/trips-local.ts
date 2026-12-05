@@ -13,6 +13,10 @@ export const LOCAL_TRIPS_KEY = "meridian:trips:local:v1";
 /** Legacy single-trip snapshot written by older Studio builds. */
 export const LEGACY_STUDIO_TRIP_KEY = "meridian:studio:last-trip:v1";
 export const TRIPS_UPDATED_EVENT = "meridian:trips-updated";
+const TOMBSTONES_KEY = "meridian:trips:tombstones:v1";
+
+type DeleteTombstone = { id: string; deletedAt: string };
+type WriteResult = { ok: boolean; error?: string };
 
 function storage(): Storage | null {
   if (typeof window === "undefined") return null;
@@ -45,6 +49,34 @@ function parseStoredList(raw: string | null): Trip[] {
   }
 }
 
+export function readDeleteTombstones(): DeleteTombstone[] {
+  const store = storage();
+  if (!store) return [];
+  try {
+    const parsed: unknown = JSON.parse(store.getItem(TOMBSTONES_KEY) ?? "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((entry) => {
+      if (typeof entry !== "object" || entry === null) return [];
+      const { id, deletedAt } = entry as Record<string, unknown>;
+      if (typeof id !== "string" || typeof deletedAt !== "string") return [];
+      return [{ id, deletedAt }];
+    });
+  } catch {
+    return [];
+  }
+}
+
+function writeDeleteTombstones(entries: DeleteTombstone[]): WriteResult {
+  const store = storage();
+  if (!store) return { ok: false, error: "浏览器存储不可用" };
+  try {
+    store.setItem(TOMBSTONES_KEY, JSON.stringify(entries));
+    return { ok: true };
+  } catch {
+    return { ok: false, error: "浏览器存储空间不足或不可用" };
+  }
+}
+
 /** Read the canonical list plus the legacy single-trip snapshot. */
 export function readLocalTrips(): Trip[] {
   const store = storage();
@@ -69,13 +101,14 @@ export function readLocalTrips(): Trip[] {
   return mergeTrips([], trips);
 }
 
-function writeLocalTrips(trips: Trip[]): void {
+function writeLocalTrips(trips: Trip[]): WriteResult {
   const store = storage();
-  if (!store) return;
+  if (!store) return { ok: false, error: "浏览器存储不可用" };
   try {
     store.setItem(LOCAL_TRIPS_KEY, JSON.stringify(trips));
+    return { ok: true };
   } catch {
-    /* storage may be unavailable in private mode */
+    return { ok: false, error: "浏览器存储空间不足或不可用" };
   }
 }
 
@@ -98,19 +131,66 @@ export function mergeTrips(
   );
 }
 
-/** Upsert one trip into localStorage and return the merged list. */
-export function saveLocalTrip(trip: Trip): Trip[] {
-  const parsed = parseTrip(trip);
-  if (!parsed) return readLocalTrips();
-  const merged = mergeTrips(readLocalTrips(), [parsed]);
-  writeLocalTrips(merged);
-  return merged;
+/**
+ * Deletes are explicit: a remote row only survives if it was revised strictly
+ * after the tombstone. An empty remote response never hides a local trip.
+ */
+export function mergeTripsWithTombstones(
+  remote: readonly Trip[],
+  local: readonly Trip[],
+  tombstones: readonly DeleteTombstone[] = readDeleteTombstones(),
+): Trip[] {
+  const deletedAt = new Map(tombstones.map((entry) => [entry.id, entry.deletedAt]));
+  const keptRemote = remote.filter((trip) => {
+    const deleted = deletedAt.get(trip.id);
+    return !deleted || trip.updatedAt > deleted;
+  });
+  return mergeTrips(keptRemote, local.filter((trip) => !deletedAt.has(trip.id)));
 }
 
-export function removeLocalTrip(id: string): Trip[] {
+/** Upsert one trip into localStorage and return the merged list. */
+export function saveLocalTrip(trip: Trip): {
+  ok: boolean;
+  trips: Trip[];
+  error?: string;
+} {
+  const parsed = parseTrip(trip);
+  if (!parsed) return { ok: false, trips: readLocalTrips(), error: "行程数据格式无效" };
+  const merged = mergeTrips(readLocalTrips(), [parsed]);
+  const written = writeLocalTrips(merged);
+  if (!written.ok) return { ok: false, trips: merged, error: written.error };
+
+  const tombstones = readDeleteTombstones().filter((entry) => entry.id !== parsed.id);
+  const tombstoneResult = writeDeleteTombstones(tombstones);
+  if (!tombstoneResult.ok) return { ok: false, trips: merged, error: tombstoneResult.error };
+
+  return { ok: true, trips: merged };
+}
+
+export function removeLocalTrip(id: string): {
+  ok: boolean;
+  trips: Trip[];
+  error?: string;
+} {
+  const store = storage();
   const next = readLocalTrips().filter((trip) => trip.id !== id);
-  writeLocalTrips(next);
-  return next;
+  const written = writeLocalTrips(next);
+  if (!written.ok) return { ok: false, trips: next, error: written.error };
+
+  const tombstoned = writeDeleteTombstones([
+    ...readDeleteTombstones().filter((entry) => entry.id !== id),
+    { id, deletedAt: new Date().toISOString() },
+  ]);
+  if (!tombstoned.ok) return { ok: false, trips: next, error: tombstoned.error };
+
+  if (store) {
+    try {
+      store.removeItem(LEGACY_STUDIO_TRIP_KEY);
+    } catch {
+      /* ignore corrupted storage */
+    }
+  }
+  return { ok: true, trips: next };
 }
 
 /** Notify same-tab listeners (journeys page) that trips changed. */
