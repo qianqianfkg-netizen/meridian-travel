@@ -36,6 +36,7 @@ import { coverFallback, firstTripImage } from "@/lib/cover";
 import {
   emitTripsUpdated,
   LEGACY_STUDIO_TRIP_KEY,
+  LEGACY_TRIP_MIRROR_KEY,
   mergeTrips,
   readLocalTrips,
   saveLocalTrip,
@@ -57,8 +58,9 @@ export function StudioClient({
   const renameTrip = useStudioStore((state) => state.renameTrip);
   const updateTripMeta = useStudioStore((state) => state.updateTripMeta);
   const updateTripDates = useStudioStore((state) => state.updateTripDates);
+  const undoTripDates = useStudioStore((state) => state.undoTripDates);
   const setCover = useStudioStore((state) => state.setCover);
-  const addEntity = useStudioStore((state) => state.addEntity);
+  const addEntities = useStudioStore((state) => state.addEntities);
   const markSaving = useStudioStore((state) => state.markSaving);
   const markSaved = useStudioStore((state) => state.markSaved);
   const editRevision = useStudioStore((state) => state.editRevision);
@@ -192,7 +194,17 @@ export function StudioClient({
       const data = (await response.json()) as { trip: Trip };
       const applied = markSaved(data.trip, payload.id, requestRevision);
       const localWrite = saveLocalTrip(applied ? data.trip : current);
-      if (localWrite.ok) emitTripsUpdated();
+      if (localWrite.ok) {
+        emitTripsUpdated();
+        try {
+          window.localStorage.setItem(
+            LEGACY_TRIP_MIRROR_KEY,
+            JSON.stringify(applied ? data.trip : current),
+          );
+        } catch {
+          /* canonical localStorage mirror already succeeded */
+        }
+      }
       if (!applied) {
         markSaving(false);
         toast.message("保存已完成，但期间有新编辑", {
@@ -212,7 +224,14 @@ export function StudioClient({
       return;
     } catch (error) {
       const localWrite = saveLocalTrip(payload);
-      if (localWrite.ok) emitTripsUpdated();
+      if (localWrite.ok) {
+        emitTripsUpdated();
+        try {
+          window.localStorage.setItem(LEGACY_TRIP_MIRROR_KEY, JSON.stringify(payload));
+        } catch {
+          /* canonical localStorage mirror already succeeded */
+        }
+      }
       markSaving(false);
       const message = error instanceof Error ? error.message : "保存失败";
       if (!localWrite.ok) {
@@ -248,6 +267,32 @@ export function StudioClient({
     return () => window.removeEventListener("beforeunload", warn);
   }, []);
 
+  function changeDates(nextStart: string, nextEnd: string) {
+    const before = useStudioStore.getState().trip;
+    const result = updateTripDates(nextStart, nextEnd);
+    if (result && typeof result === "object" && "blocked" in result) {
+      const details = [
+        result.affectedItems > 0 ? `${result.affectedItems} 个日程项目` : null,
+        result.affectedNotes > 0 ? `${result.affectedNotes} 条每日备注` : null,
+      ].filter(Boolean);
+      const confirmed = window.confirm(
+        `缩短后受影响：${details.join("、")}。这些内容将被移除，是否继续？`,
+      );
+      if (!confirmed) return;
+      if (updateTripDates(nextStart, nextEnd, { confirmed: true }) === true) {
+        toast.success("行程日期已更新", {
+          action: {
+            label: "撤销",
+            onClick: () => {
+              undoTripDates(before);
+              toast.message("已撤销日期变更");
+            },
+          },
+        });
+      }
+    }
+  }
+
   function smartFill() {
     const state = useStudioStore.getState();
     const used = new Set(state.trip.items.map((item) => item.entityId));
@@ -268,7 +313,7 @@ export function StudioClient({
       toast.message("素材库里暂时没有可补位的项目");
       return;
     }
-    candidates.forEach((entity) => addEntity(entity.id, state.selectedDay));
+    addEntities(candidates);
     toast.success(`已按地理距离补入 ${candidates.length} 个素材`, {
       description: candidates.map((entity) => entity.name).join(" · "),
     });
@@ -354,9 +399,8 @@ export function StudioClient({
                   onChange={(event) => {
                     const nextStart = event.target.value;
                     const nextEnd = trip.endDate < nextStart ? nextStart : trip.endDate;
-                    if (!updateTripDates(nextStart, nextEnd)) {
-                      toast.error("起始日期不合法");
-                    }
+                    if (!/^\d{4}-\d{2}-\d{2}$/.test(nextStart)) return;
+                    changeDates(nextStart, nextEnd);
                   }}
                   data-testid="trip-start-date"
                   className="w-[92px] rounded border border-transparent bg-transparent font-mono text-[9px] outline-none hover:border-border focus:border-clay/40"
@@ -370,9 +414,8 @@ export function StudioClient({
                     const nextEnd = event.target.value;
                     const nextStart =
                       trip.startDate > nextEnd ? nextEnd : trip.startDate;
-                    if (!updateTripDates(nextStart, nextEnd)) {
-                      toast.error("结束日期不合法");
-                    }
+                    if (!/^\d{4}-\d{2}-\d{2}$/.test(nextEnd)) return;
+                    changeDates(nextStart, nextEnd);
                   }}
                   data-testid="trip-end-date"
                   className="w-[92px] rounded border border-transparent bg-transparent font-mono text-[9px] outline-none hover:border-border focus:border-clay/40"

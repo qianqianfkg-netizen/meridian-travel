@@ -32,6 +32,8 @@ export type ResolvedAiConfig = {
   apiKey?: string;
   baseUrl: string;
   model: string;
+  visionApiKey?: string;
+  visionBaseUrl: string;
   visionModel: string;
   tavilyKey?: string;
   source: "env" | "runtime" | "none";
@@ -104,7 +106,9 @@ function isBlockedHost(host: string): boolean {
 function isValidBaseUrl(value: string, allowLocal = false): boolean {
   try {
     const url = new URL(value);
-    const localDevelopment = process.env.NODE_ENV !== "production";
+    const sandbox = process.env.MERIDIAN_E2E_SANDBOX;
+    const localDevelopment =
+      process.env.NODE_ENV !== "production" || Boolean(sandbox && sandbox.trim());
     const httpsOnly = !allowLocal || !localDevelopment;
     if (url.protocol !== "https:" && !(httpsOnly === false && url.protocol === "http:")) {
       return false;
@@ -139,7 +143,7 @@ export class AiConfigError extends Error {
   }
 }
 
-function readHeaderRuntimeConfig(): AiRuntimeConfig | null {
+export function readHeaderRuntimeConfig(): AiRuntimeConfig | null {
   try {
     const incoming = headers();
     const config: AiRuntimeConfig = {};
@@ -155,6 +159,14 @@ function readHeaderRuntimeConfig(): AiRuntimeConfig | null {
       "model",
       incoming.get(AI_RUNTIME_HEADERS.model),
     );
+    const visionBaseUrl = clampRuntimeField(
+      "visionBaseUrl",
+      incoming.get(AI_RUNTIME_HEADERS.visionBaseUrl),
+    );
+    const visionApiKey = clampRuntimeField(
+      "visionApiKey",
+      incoming.get(AI_RUNTIME_HEADERS.visionApiKey),
+    );
     const visionModel = clampRuntimeField(
       "visionModel",
       incoming.get(AI_RUNTIME_HEADERS.visionModel),
@@ -163,9 +175,11 @@ function readHeaderRuntimeConfig(): AiRuntimeConfig | null {
       "tavilyKey",
       incoming.get(AI_RUNTIME_HEADERS.tavilyKey),
     );
-    if (baseUrl && isValidBaseUrl(baseUrl)) config.baseUrl = baseUrl;
+    if (baseUrl && isValidBaseUrl(baseUrl, true)) config.baseUrl = baseUrl;
     if (apiKey) config.apiKey = apiKey;
     if (model) config.model = model;
+    if (visionBaseUrl && isValidBaseUrl(visionBaseUrl, true)) config.visionBaseUrl = visionBaseUrl;
+    if (visionApiKey) config.visionApiKey = visionApiKey;
     if (visionModel) config.visionModel = visionModel;
     if (tavilyKey) config.tavilyKey = tavilyKey;
     return Object.keys(config).length > 0 ? config : null;
@@ -189,11 +203,15 @@ async function readRuntime(): Promise<AiRuntimeConfig | null> {
     const baseUrl = clampRuntimeField("baseUrl", record.baseUrl);
     const apiKey = clampRuntimeField("apiKey", record.apiKey);
     const model = clampRuntimeField("model", record.model);
+    const visionBaseUrl = clampRuntimeField("visionBaseUrl", record.visionBaseUrl);
+    const visionApiKey = clampRuntimeField("visionApiKey", record.visionApiKey);
     const visionModel = clampRuntimeField("visionModel", record.visionModel);
     const tavilyKey = clampRuntimeField("tavilyKey", record.tavilyKey);
-    if (baseUrl && isValidBaseUrl(baseUrl)) config.baseUrl = baseUrl;
+    if (baseUrl && isValidBaseUrl(baseUrl, true)) config.baseUrl = baseUrl;
     if (apiKey) config.apiKey = apiKey;
     if (model) config.model = model;
+    if (visionBaseUrl && isValidBaseUrl(visionBaseUrl, true)) config.visionBaseUrl = visionBaseUrl;
+    if (visionApiKey) config.visionApiKey = visionApiKey;
     if (visionModel) config.visionModel = visionModel;
     if (tavilyKey) config.tavilyKey = tavilyKey;
     if (typeof record.updatedAt === "string") config.updatedAt = record.updatedAt;
@@ -213,6 +231,8 @@ function mergeRuntime(
     "baseUrl",
     "apiKey",
     "model",
+    "visionBaseUrl",
+    "visionApiKey",
     "visionModel",
     "tavilyKey",
   ] as const) {
@@ -241,6 +261,10 @@ function normaliseModelForBaseUrl(model: string, baseUrl: string): string {
   return model;
 }
 
+export function resolveAiConfigRuntime(): AiRuntimeConfig | null {
+  return mergeRuntime(null, readHeaderRuntimeConfig());
+}
+
 export async function resolveAiConfig(): Promise<ResolvedAiConfig> {
   const headerConfig = readHeaderRuntimeConfig();
   const runtime = mergeRuntime(await readRuntime(), headerConfig);
@@ -266,17 +290,36 @@ export async function resolveAiConfig(): Promise<ResolvedAiConfig> {
     runtime?.model?.trim() ||
     process.env.LLM_MODEL?.trim() ||
     suggestedModelFor(baseUrl);
+  const envVisionBaseUrl = process.env.LLM_VISION_BASE_URL?.trim();
+  if (envVisionBaseUrl) assertSafeCustomBaseUrl(envVisionBaseUrl);
+  const envVisionKey = process.env.LLM_VISION_API_KEY?.trim();
+  const runtimeVisionBaseUrl = runtime?.visionBaseUrl?.trim();
+  if (runtimeVisionBaseUrl) assertSafeCustomBaseUrl(runtimeVisionBaseUrl);
+  const runtimeVisionKey = runtime?.visionApiKey?.trim();
+  const explicitVisionBaseUrl = runtimeVisionBaseUrl || envVisionBaseUrl;
+  const visionBaseUrl = explicitVisionBaseUrl || baseUrl;
+  const usesCustomVisionBaseUrl = explicitVisionBaseUrl
+    ? visionBaseUrl !== DEFAULT_AI_BASE_URL
+    : false;
+  if (usesCustomVisionBaseUrl && !runtimeVisionKey && !envVisionKey) {
+    throw new AiConfigError(
+      "MISSING_BYOK_VISION_API_KEY",
+      "自定义 Vision baseUrl 必须同时提供对应的 Vision API Key",
+    );
+  }
+  const visionApiKey =
+    runtimeVisionKey ||
+    (explicitVisionBaseUrl ? envVisionKey : envVisionKey || apiKey);
   const visionModel =
     runtime?.visionModel?.trim() ||
     process.env.LLM_VISION_MODEL?.trim() ||
-    process.env.LLM_MODEL?.trim() ||
-    model;
+    (usesCustomVisionBaseUrl ? suggestedModelFor(visionBaseUrl) : model);
   const tavilyKey =
     runtime?.tavilyKey?.trim() || process.env.TAVILY_API_KEY?.trim() || undefined;
 
-  const source: ResolvedAiConfig["source"] = runtimeKey
+  const source: ResolvedAiConfig["source"] = runtimeKey || runtime?.visionApiKey?.trim()
     ? "runtime"
-    : apiKey
+    : apiKey || visionApiKey
       ? "env"
       : "none";
 
@@ -284,7 +327,9 @@ export async function resolveAiConfig(): Promise<ResolvedAiConfig> {
     apiKey,
     baseUrl,
     model: normaliseModelForBaseUrl(model, baseUrl),
-    visionModel: normaliseModelForBaseUrl(visionModel, baseUrl),
+    visionApiKey,
+    visionBaseUrl,
+    visionModel: normaliseModelForBaseUrl(visionModel, visionBaseUrl),
     tavilyKey,
     source,
   };
@@ -294,10 +339,10 @@ export async function getAiStatus(): Promise<AiEngineStatus> {
   const config = await resolveAiConfig();
   return {
     configured: Boolean(config.apiKey),
-    vision: Boolean(config.apiKey && config.visionModel),
+    vision: Boolean(config.visionApiKey && config.visionModel),
     tavily: Boolean(config.tavilyKey),
     source: config.source,
-    visionReady: Boolean(config.apiKey && config.visionModel),
+    visionReady: Boolean(config.visionApiKey && config.visionModel),
   };
 }
 
@@ -311,15 +356,27 @@ export async function saveAiConfig(input: AiConfigInput): Promise<AiEngineStatus
     next.baseUrl = baseUrl;
   }
   if (input.model !== undefined && input.model !== "") next.model = input.model;
+  if (input.visionBaseUrl !== undefined && input.visionBaseUrl !== "") {
+    const visionBaseUrl = input.visionBaseUrl.replace(/\/+$/, "");
+    assertSafeCustomBaseUrl(visionBaseUrl);
+    next.visionBaseUrl = visionBaseUrl;
+  }
   if (input.visionModel !== undefined && input.visionModel !== "") {
     next.visionModel = input.visionModel;
   }
   if (input.apiKey) next.apiKey = input.apiKey;
+  if (input.visionApiKey) next.visionApiKey = input.visionApiKey;
   if (input.tavilyKey) next.tavilyKey = input.tavilyKey;
   if (next.baseUrl && next.baseUrl !== DEFAULT_AI_BASE_URL && !next.apiKey) {
     throw new AiConfigError(
       "MISSING_BYOK_API_KEY",
       "自定义 baseUrl 必须同时提供对应的 API Key",
+    );
+  }
+  if (next.visionBaseUrl && next.visionBaseUrl !== DEFAULT_AI_BASE_URL && !next.visionApiKey) {
+    throw new AiConfigError(
+      "MISSING_BYOK_VISION_API_KEY",
+      "自定义 Vision baseUrl 必须同时提供对应的 Vision API Key",
     );
   }
   next.updatedAt = new Date().toISOString();

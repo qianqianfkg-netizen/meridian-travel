@@ -3,6 +3,39 @@ import { resolveAiConfig, SAFE_FETCH_INIT } from "@/lib/server/ai-config";
 import { isDeepSeekBaseUrl } from "@/lib/ai-runtime";
 import type { AiResearchHit } from "@/types/ai";
 
+export class LlmDeadlineExceededError extends Error {
+  code = "AI_DEADLINE_EXCEEDED";
+  constructor() {
+    super("本次 AI 请求预算已耗尽，请稍后重试");
+  }
+}
+
+type Deadline = {
+  signal: AbortSignal;
+  remainingMs(minimumMs: number): number;
+};
+
+export function createAiDeadline(timeoutMs: number): Deadline {
+  const controller = new AbortController();
+  const started = Date.now();
+  const timer = setTimeout(() => controller.abort(), Math.max(1, timeoutMs));
+  timer.unref?.();
+  return {
+    signal: controller.signal,
+    remainingMs(minimumMs: number) {
+      return Math.max(minimumMs, timeoutMs - (Date.now() - started));
+    },
+  };
+}
+
+function abortSignalFor(deadline?: Deadline, timeoutMs?: number): AbortSignal {
+  if (deadline) {
+    if (deadline.signal.aborted) throw new LlmDeadlineExceededError();
+    return deadline.signal;
+  }
+  return AbortSignal.timeout(timeoutMs ?? 45_000);
+}
+
 export class LlmNotConfiguredError extends Error {
   code = "AI_NOT_CONFIGURED";
   constructor() {
@@ -58,6 +91,9 @@ type ChatArgs<T> = {
   maxTokens?: number;
   timeoutMs?: number;
   repairAttempts?: number;
+  deadline?: Deadline;
+  baseUrlOverride?: string;
+  apiKeyOverride?: string;
   jsonMode?: boolean;
   /**
    * When the model returns a bare array but the schema expects
@@ -415,11 +451,13 @@ async function callOnce<T>(
   options: CallOnceOptions = {},
 ): Promise<{ parsed: T; raw: string }> {
   const config = await resolveAiConfig();
-  if (!config.apiKey) throw new LlmNotConfiguredError();
+  const apiKey = args.apiKeyOverride ?? config.apiKey;
+  if (!apiKey) throw new LlmNotConfiguredError();
+  const baseUrl = args.baseUrlOverride ?? config.baseUrl;
   // DeepSeek's official JSON mode is known to occasionally emit whitespace-only
   // content for complex nested schemas (tokens are still billed). Never send
   // `response_format` to DeepSeek; rely on prompt guidance + tolerant parsing.
-  const deepseek = isDeepSeekBaseUrl(config.baseUrl);
+  const deepseek = isDeepSeekBaseUrl(baseUrl);
   const useJsonMode = jsonMode && !deepseek;
   const system = withNoReasoningInstruction(
     useJsonMode ? args.system : ensureJsonInstruction(args.system),
@@ -452,14 +490,14 @@ async function callOnce<T>(
 
   let response: Response;
   try {
-    response = await fetch(endpointFor(config.baseUrl), {
+    response = await fetch(endpointFor(baseUrl), {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${config.apiKey}`,
+        Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(args.timeoutMs ?? 45_000),
+      signal: abortSignalFor(args.deadline, args.timeoutMs),
       ...SAFE_FETCH_INIT,
     });
   } catch (error) {
@@ -592,7 +630,7 @@ export async function chatJson<T>(args: ChatArgs<T>): Promise<T> {
         triedReasoningFallback = true;
         try {
           const config = await resolveAiConfig();
-          if (isDeepSeekBaseUrl(config.baseUrl)) {
+          if (isDeepSeekBaseUrl(args.baseUrlOverride ?? config.baseUrl)) {
             forcedModel = "deepseek-chat";
             args = { ...args, temperature: 0.3, jsonMode: false };
             activeJsonMode = false;
@@ -665,9 +703,10 @@ export async function chatVision<T>(args: {
   imageDataUrl: string;
   schema: ZodType<T, z.ZodTypeDef, any>;
   timeoutMs?: number;
+  deadline?: Deadline;
 }): Promise<{ data: T; model: string; elapsedMs: number }> {
   const config = await resolveAiConfig();
-  if (!config.apiKey) throw new LlmNotConfiguredError();
+  if (!config.visionApiKey) throw new LlmNotConfiguredError();
   const started = Date.now();
   const data = await chatJson({
     system: args.system,
@@ -683,6 +722,9 @@ export async function chatVision<T>(args: {
     temperature: 0.05,
     maxTokens: 1200,
     timeoutMs: args.timeoutMs ?? 20_000,
+    deadline: args.deadline,
+    baseUrlOverride: config.visionBaseUrl,
+    apiKeyOverride: config.visionApiKey,
     repairAttempts: 0,
   });
   return { data, model: config.visionModel, elapsedMs: Date.now() - started };
@@ -704,10 +746,14 @@ const TavilyResultSchema = z.object({
 export async function searchWeb(
   query: string,
   maxResults = 5,
+  deadline?: Deadline,
 ): Promise<AiResearchHit[]> {
   const config = await resolveAiConfig();
   if (!config.tavilyKey) return [];
   try {
+    const signal = deadline
+      ? abortSignalFor(deadline, 2500)
+      : AbortSignal.timeout(2500);
     const response = await fetch("https://api.tavily.com/search", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -719,7 +765,7 @@ export async function searchWeb(
         max_results: maxResults,
       }),
       // Tavily is a latency optimisation, never a blocker: hard 2.5s cap.
-      signal: AbortSignal.timeout(2500),
+      signal,
     });
     if (!response.ok) return [];
     const parsed = TavilyResultSchema.parse(await response.json());
@@ -747,20 +793,25 @@ export function researchToContext(hits: AiResearchHit[]) {
 }
 
 export function aiErrorMessage(error: unknown): { message: string; code?: string } {
+  const sanitize = (text: string) =>
+    text.replace(/\b(?:sk|rk)[-_][A-Za-z0-9_-]{8,}\b/gi, "[REDACTED]").slice(0, 240);
+  if (error instanceof LlmDeadlineExceededError) {
+    return { message: error.message, code: error.code };
+  }
   if (error instanceof LlmNotConfiguredError) {
     return { message: error.message, code: error.code };
   }
   if (error instanceof LlmTruncatedError) {
-    return { message: error.message, code: error.code };
+    return { message: sanitize(error.message), code: error.code };
   }
   if (error instanceof LlmRequestError) {
-    return { message: error.message, code: error.code };
+    return { message: sanitize(error.message), code: error.code };
   }
   if (error instanceof LlmParseError) {
-    return { message: error.message, code: error.code };
+    return { message: sanitize(error.message), code: error.code };
   }
   return {
-    message: error instanceof Error ? error.message : "AI 生成失败",
+    message: error instanceof Error ? sanitize(error.message) : "AI 生成失败",
     code: "AI_UNKNOWN",
   };
 }

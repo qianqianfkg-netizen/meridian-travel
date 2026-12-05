@@ -21,6 +21,8 @@ export const AI_RUNTIME_HEADERS = {
   baseUrl: "x-meridian-ai-base-url",
   apiKey: "x-meridian-ai-key",
   model: "x-meridian-ai-model",
+  visionBaseUrl: "x-meridian-ai-vision-base-url",
+  visionApiKey: "x-meridian-ai-vision-key",
   visionModel: "x-meridian-ai-vision-model",
   tavilyKey: "x-meridian-ai-tavily-key",
 } as const;
@@ -31,6 +33,8 @@ export type AiRuntimeConfig = {
   baseUrl?: string;
   apiKey?: string;
   model?: string;
+  visionBaseUrl?: string;
+  visionApiKey?: string;
   visionModel?: string;
   tavilyKey?: string;
   updatedAt?: string;
@@ -40,6 +44,8 @@ export const AI_RUNTIME_FIELDS: readonly AiRuntimeField[] = [
   "baseUrl",
   "apiKey",
   "model",
+  "visionBaseUrl",
+  "visionApiKey",
   "visionModel",
   "tavilyKey",
 ];
@@ -48,6 +54,8 @@ const FIELD_LIMITS: Record<AiRuntimeField, number> = {
   baseUrl: 300,
   apiKey: 400,
   model: 160,
+  visionBaseUrl: 300,
+  visionApiKey: 400,
   visionModel: 160,
   tavilyKey: 400,
 };

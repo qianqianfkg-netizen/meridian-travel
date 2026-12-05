@@ -25,6 +25,8 @@ export const AiConfigInputSchema = z.object({
   baseUrl: z.string().trim().max(300).optional(),
   apiKey: z.string().trim().max(400).optional(),
   model: z.string().trim().max(160).optional(),
+  visionBaseUrl: z.string().trim().max(300).optional(),
+  visionApiKey: z.string().trim().max(400).optional(),
   visionModel: z.string().trim().max(160).optional(),
   tavilyKey: z.string().trim().max(400).optional(),
 });

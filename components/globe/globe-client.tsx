@@ -28,6 +28,7 @@ import {
 import {
   albumStats,
   buildAlbumBuckets,
+  clearGeocodeMemoryCache,
   createClusterIndex,
   planPendingPlacement,
   setPlaceLanguage,
@@ -65,7 +66,10 @@ import {
   removePendingPhotos,
   type PendingRecord,
 } from "@/lib/globe/pending-storage";
-import { forwardGeocode } from "@/lib/globe/place-search";
+import {
+  forwardGeocode,
+  GeocodeUnavailableError,
+} from "@/lib/globe/place-search";
 import {
   loadClockOffset,
   loadPlaceLanguage,
@@ -110,6 +114,17 @@ const GlobeCanvas = dynamic(() => import("@/components/globe/globe-canvas"), {
 });
 
 type ObjectUrls = Record<string, { thumb: string; display: string }>;
+type PendingUrls = Record<string, string>;
+
+function isManualPlacement(photo: PhotoRecord): boolean {
+  return photo.placement === "manual" || photo.placement === "time-cluster";
+}
+
+function isDebugGlobe(): boolean {
+  if (typeof window === "undefined") return false;
+  if (process.env.NEXT_PUBLIC_GLOBE_DEBUG === "1") return true;
+  return new URLSearchParams(window.location.search).get("e2e") === "1";
+}
 
 type StorageCounts = {
   total: number;
@@ -182,10 +197,23 @@ function useObjectUrls() {
     urlsRef.current = { ...urlsRef.current, ...next };
     setUrls(urlsRef.current);
   }, []);
+  const remove = React.useCallback((ids: Set<string>) => {
+    if (!ids.size) return;
+    for (const id of ids) {
+      const previous = urlsRef.current[id];
+      if (!previous) continue;
+      URL.revokeObjectURL(previous.thumb);
+      if (previous.display !== previous.thumb) {
+        URL.revokeObjectURL(previous.display);
+      }
+      delete urlsRef.current[id];
+    }
+    setUrls({ ...urlsRef.current });
+  }, []);
   const reset = React.useCallback(() => {
     Object.values(urlsRef.current).forEach((entry) => {
       URL.revokeObjectURL(entry.thumb);
-      URL.revokeObjectURL(entry.display);
+      if (entry.display !== entry.thumb) URL.revokeObjectURL(entry.display);
     });
     urlsRef.current = {};
     setUrls({});
@@ -194,12 +222,13 @@ function useObjectUrls() {
     () => () => {
       Object.values(urlsRef.current).forEach((entry) => {
         URL.revokeObjectURL(entry.thumb);
-        URL.revokeObjectURL(entry.display);
+        if (entry.display !== entry.thumb) URL.revokeObjectURL(entry.display);
       });
+      urlsRef.current = {};
     },
     [],
   );
-  return { urls, add, reset };
+  return { urls, add, remove, reset };
 }
 
 function statusText(stats?: ScanStats | null) {
@@ -239,7 +268,12 @@ async function createUrlsForPhotos(
 
 export function GlobeClient() {
   const mapApi = React.useRef<GlobeMapHandle | null>(null);
-  const { urls, add: addUrls, reset: resetUrls } = useObjectUrls();
+  const {
+    urls,
+    add: addUrls,
+    remove: removeUrls,
+    reset: resetUrls,
+  } = useObjectUrls();
   const [photos, setPhotos] = React.useState<PhotoRecord[]>(demoPhotos);
   const [isDemo, setIsDemo] = React.useState(true);
   const [albumReady, setAlbumReady] = React.useState(false);
@@ -268,9 +302,9 @@ export function GlobeClient() {
   const [dragOver, setDragOver] = React.useState(false);
   const [storage, setStorage] = React.useState<StorageCounts | null>(null);
   const [pending, setPending] = React.useState<PendingRecord[]>([]);
-  const [pendingUrls, setPendingUrls] = React.useState<Record<string, string>>(
-    {},
-  );
+  const [pendingUrls, setPendingUrls] = React.useState<PendingUrls>({});
+  const pendingUrlsRef = React.useRef<PendingUrls>({});
+  pendingUrlsRef.current = pendingUrls;
   const [placeLang, setPlaceLang] = React.useState<PlaceLanguage>("en");
   const [clockOffset, setClockOffset] = React.useState(0);
   const [unplacedClusters, setUnplacedClusters] = React.useState<
@@ -301,16 +335,37 @@ export function GlobeClient() {
 
   const refreshPendingUrls = React.useCallback(
     (items: PendingRecord[]) => {
-      setPendingUrls((current) => {
-        Object.values(current).forEach((url) => URL.revokeObjectURL(url));
-        const next: Record<string, string> = {};
-        for (const item of items) {
-          if (item.thumb) {
-            next[item.fingerprint] = URL.createObjectURL(item.thumb);
-          }
-        }
-        return next;
-      });
+      Object.values(pendingUrlsRef.current).forEach((url) =>
+        URL.revokeObjectURL(url),
+      );
+      const next: PendingUrls = {};
+      for (const item of items) {
+        if (item.thumb) next[item.fingerprint] = URL.createObjectURL(item.thumb);
+      }
+      pendingUrlsRef.current = next;
+      setPendingUrls(next);
+    },
+    [],
+  );
+
+  const removePendingUrls = React.useCallback((ids: Set<string>) => {
+    if (!ids.size) return;
+    const next = { ...pendingUrlsRef.current };
+    for (const id of ids) {
+      const url = next[id];
+      if (url) URL.revokeObjectURL(url);
+      delete next[id];
+    }
+    pendingUrlsRef.current = next;
+    setPendingUrls(next);
+  }, []);
+
+  React.useEffect(
+    () => () => {
+      Object.values(pendingUrlsRef.current).forEach((url) =>
+        URL.revokeObjectURL(url),
+      );
+      pendingUrlsRef.current = {};
     },
     [],
   );
@@ -340,8 +395,18 @@ export function GlobeClient() {
 
   const handleMapReady = React.useCallback((handle: GlobeMapHandle) => {
     mapApi.current = handle;
-    window.__GLOBE_MAP__ = handle;
+    if (isDebugGlobe()) window.__GLOBE_MAP__ = handle;
   }, []);
+
+  React.useEffect(
+    () => () => {
+      if (isDebugGlobe() && window.__GLOBE_MAP__ === mapApi.current) {
+        delete window.__GLOBE_MAP__;
+      }
+      mapApi.current = null;
+    },
+    [],
+  );
 
   const resolveThumb = React.useCallback(
     (photo: PhotoRecord) => urls[photo.id]?.thumb ?? photo.remoteSrc,
@@ -408,7 +473,7 @@ export function GlobeClient() {
       setBuckets([]);
       setUnplacedClusters(
         pending.length
-          ? planPendingPlacement([], pending, clockOffset).clusters
+          ? planPendingPlacement([], pending).clusters
           : [],
       );
       return;
@@ -442,11 +507,7 @@ export function GlobeClient() {
 
         // Time-cluster absorption for GPS-less camera photos.
         if (pending.length) {
-          const plan = planPendingPlacement(
-            result.photos,
-            pending,
-            clockOffset,
-          );
+          const plan = planPendingPlacement(result.photos, pending);
           const placedIds = new Set(
             plan.placed.map((placement) => placement.fingerprint),
           );
@@ -559,6 +620,7 @@ export function GlobeClient() {
 
   /* ---------------- debug bridge for the e2e suite ---------------- */
   React.useEffect(() => {
+    if (!isDebugGlobe()) return;
     window.__GLOBE_DEBUG__ = {
       photos: photos.length,
       demo: isDemo,
@@ -589,6 +651,9 @@ export function GlobeClient() {
       unplacedClusters: unplacedClusters.length,
       clockOffset,
       placeLanguage: placeLang,
+    };
+    return () => {
+      delete window.__GLOBE_DEBUG__;
     };
   }, [
     autoRotate,
@@ -694,7 +759,6 @@ export function GlobeClient() {
       }
 
       const result = await scanPhotoFiles(candidates, {
-        timestampOffsetHours: clockOffset,
         onProgress: (progress) => {
           setLiveScan({
             stats: progress.stats,
@@ -733,7 +797,7 @@ export function GlobeClient() {
           setPending(mergedPending);
           refreshPendingUrls(mergedPending);
           setUnplacedClusters(
-            planPendingPlacement([], mergedPending, clockOffset).clusters,
+            planPendingPlacement([], mergedPending).clusters,
           );
           await savePendingPhotos(mergedPending);
           toast.message(`已保留 ${records.length} 张无 GPS 相机照片`, {
@@ -978,7 +1042,7 @@ export function GlobeClient() {
     // wipe the demo albums for good on the first switch to English.
     setPhotos((current) =>
       current.map((photo) =>
-        photo.demo
+        photo.demo || isManualPlacement(photo)
           ? photo
           : {
               ...photo,
@@ -1001,7 +1065,20 @@ export function GlobeClient() {
     const generation = operationGeneration.current;
     setAssigningCluster(cluster.id);
     try {
-      const hit = await forwardGeocode(query, placeLang);
+      let hit;
+      try {
+        hit = await forwardGeocode(query, placeLang);
+      } catch (error) {
+        if (generation === operationGeneration.current) {
+          toast.error(
+            error instanceof GeocodeUnavailableError
+              ? error.message
+              : "地点查询服务暂不可用，请稍后重试",
+            { description: `未找到与网络异常的提示已区分：${query}` },
+          );
+        }
+        return false;
+      }
       if (!hit) {
         if (generation === operationGeneration.current) {
           toast.error("没有找到这个地点", {
@@ -1059,11 +1136,7 @@ export function GlobeClient() {
       }
       addUrls(nextUrls);
       setPending(remaining);
-      setPendingUrls((current) => {
-        const next = { ...current };
-        for (const id of ids) delete next[id];
-        return next;
-      });
+      removePendingUrls(ids);
       setUnplacedClusters((current) =>
         current.filter((item) => item.id !== cluster.id),
       );
@@ -1104,9 +1177,11 @@ export function GlobeClient() {
         ? {
             ...photo,
             city: next,
+            countryCode: undefined,
             district: undefined,
             admin: undefined,
             geocodeSource: "cache" as const,
+            placement: "manual" as const,
           }
         : photo,
     );
@@ -1126,28 +1201,28 @@ export function GlobeClient() {
     setScanning(true);
     try {
       await clearPlaceCache();
+      clearGeocodeMemoryCache();
       if (generation !== operationGeneration.current) return;
       const refreshed: PhotoRecord[] = [];
       for (const photo of photosRef.current) {
         const file = originals[photo.id];
         let meta: Awaited<ReturnType<typeof extractPhotoMeta>> | null = null;
-        if (file) {
-          meta = await extractPhotoMeta(file, {
-            timestampOffsetHours: clockOffset,
-          });
+        if (file && !isManualPlacement(photo)) {
+          meta = await extractPhotoMeta(file);
         }
+        const manual = isManualPlacement(photo);
         refreshed.push({
           ...photo,
           lat: meta?.gps?.lat ?? photo.lat,
           lng: meta?.gps?.lng ?? photo.lng,
           takenAt: meta?.takenAt ?? photo.takenAt,
           camera: meta?.camera ?? photo.camera,
-          city: undefined,
-          district: undefined,
-          admin: undefined,
-          country: undefined,
-          countryCode: undefined,
-          geocodeSource: undefined,
+          city: manual ? photo.city : undefined,
+          district: manual ? photo.district : undefined,
+          admin: manual ? photo.admin : undefined,
+          country: manual ? photo.country : undefined,
+          countryCode: manual ? photo.countryCode : undefined,
+          geocodeSource: manual ? photo.geocodeSource : undefined,
         });
       }
       if (generation !== operationGeneration.current) return;
@@ -1210,10 +1285,7 @@ export function GlobeClient() {
       await clearPendingPhotos();
       if (generation !== operationGeneration.current) return;
       setPending([]);
-      setPendingUrls((current) => {
-        Object.values(current).forEach((url) => URL.revokeObjectURL(url));
-        return {};
-      });
+      removePendingUrls(new Set(Object.keys(pendingUrlsRef.current)));
       resetUrls();
       setOriginals({});
       setPhotos(demoPhotos);

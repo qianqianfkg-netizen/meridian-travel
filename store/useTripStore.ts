@@ -91,6 +91,7 @@ export type TripStoreState = {
     briefing: CountryBriefing,
     options?: { activate?: boolean },
   ) => CountryBriefing;
+  patchBriefing: (id: string, patch: Partial<CountryBriefing>) => CountryBriefing | null;
   removeBriefing: (id: string) => boolean;
   /** Append a country to the Dossiers bar if it is not already there. */
   ensureDossierCountry: (countryName: string) => void;
@@ -415,6 +416,20 @@ export const useTripStore = create<TripStoreState>()(
           dossierCountries,
         });
         return briefing;
+      },
+
+      patchBriefing(id, patch) {
+        const current = get().briefings;
+        const index = current.findIndex((briefing) => briefing.id === id);
+        if (index < 0) return null;
+        const previous = current[index]!;
+        const updated = CountryBriefingSchema.parse({ ...previous, ...patch });
+        set({
+          briefings: current.map((briefing, position) =>
+            position === index ? updated : briefing,
+          ),
+        });
+        return updated;
       },
 
       removeBriefing(id) {

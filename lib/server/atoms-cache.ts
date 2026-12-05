@@ -59,14 +59,23 @@ export function atomCacheStore(): "supabase" | "file" {
   return atomsSupabaseConfigured() ? "supabase" : "file";
 }
 
-export function attractionCacheKey(destination: string) {
-  return `attractions:${normaliseKey(destination)}`;
+export function attractionCacheKey(
+  destination: string,
+  options: { theme?: string; limit?: number } = {},
+) {
+  return `attractions:${normaliseKey(destination)}:${normaliseKey(
+    options.theme ?? "",
+  )}:${options.limit ?? 0}`;
 }
 
-export function restaurantCacheKey(destination: string, cityOrArea?: string) {
+export function restaurantCacheKey(
+  destination: string,
+  cityOrArea?: string,
+  options: { theme?: string; limit?: number } = {},
+) {
   return `restaurants:${normaliseKey(destination)}:${normaliseKey(
     cityOrArea ?? "",
-  )}`;
+  )}:${normaliseKey(options.theme ?? "")}:${options.limit ?? 0}`;
 }
 
 function matchesKind(atom: DestinationAtom, kind: AtomCacheKind) {

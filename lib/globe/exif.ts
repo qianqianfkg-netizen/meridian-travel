@@ -37,12 +37,19 @@ export type PhotoExif = {
  */
 export const EXIF_SCAN_WINDOWS = [64 * 1024, 512 * 1024] as const;
 
+function coordinateNumber(value: unknown): number | undefined {
+  if (typeof value !== "number" && typeof value !== "string") return undefined;
+  if (typeof value === "string" && value.trim() === "") return undefined;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
 function validCoords(lat: unknown, lng: unknown): { lat: number; lng: number } | null {
-  const latNum = Number(lat);
-  const lngNum = Number(lng);
+  const latNum = coordinateNumber(lat);
+  const lngNum = coordinateNumber(lng);
   if (
-    !Number.isFinite(latNum) ||
-    !Number.isFinite(lngNum) ||
+    latNum === undefined ||
+    lngNum === undefined ||
     Math.abs(latNum) > 90 ||
     Math.abs(lngNum) > 180
   ) {
@@ -56,18 +63,26 @@ function validCoords(lat: unknown, lng: unknown): { lat: number; lng: number } |
 /** EXIF DMS ([deg, min, sec] + N/S/E/W) → signed decimal degrees. */
 function dmsToDecimal(value: unknown, ref: unknown): number | undefined {
   const negative = typeof ref === "string" && /^[SW]/i.test(ref.trim());
-  const sign = negative ? -1 : 1;
+  const rawNegative =
+    typeof value === "number"
+      ? value < 0
+      : Array.isArray(value) && value.length > 0
+        ? (coordinateNumber(value[0]) ?? 0) < 0
+        : typeof value === "string"
+          ? /^\s*-/.test(value)
+          : false;
+  const sign = negative || rawNegative ? -1 : 1;
   if (typeof value === "number" && Number.isFinite(value)) {
     return Math.abs(value) <= 180 ? sign * Math.abs(value) : undefined;
   }
   if (Array.isArray(value) && value.length >= 2) {
-    const parts = value.map((part) => Number(part));
-    if (parts.every((part) => Number.isFinite(part))) {
-      const [deg = 0, min = 0, sec = 0] = parts;
-      return sign * (Math.abs(deg) + min / 60 + sec / 3600);
+    const parts = value.map((part) => coordinateNumber(part));
+    if (parts.every((part) => part !== undefined)) {
+      const [deg = 0, min = 0, sec = 0] = parts as number[];
+      return sign * (Math.abs(deg) + Math.abs(min) / 60 + Math.abs(sec) / 3600);
     }
   }
-  if (typeof value === "string") {
+  if (typeof value === "string" && coordinateNumber(value) === undefined) {
     const match = value
       .match(/(-?\d+(?:\.\d+)?)\D+(\d+(?:\.\d+)?)?\D*(\d+(?:\.\d+)?)?/)
       ?.slice(1)
@@ -168,11 +183,12 @@ async function scanPhoto(
     if (coords) return { gps: coords, meta: undefined };
   }
 
-  // Hand exifr one contiguous, bounded buffer per window. The first window
-  // that yields either coordinates or metadata is good enough: metadata never
-  // needs to widen past 64 KB, so the 512 KB pass only runs for padded headers
-  // that hide the GPS IFD.
+  // Hand exifr one contiguous, bounded buffer per window. Keep the fullest
+  // metadata block: a narrow window may expose the timestamp while a wider one
+  // exposes the GPS IFD behind camera padding. Small files have no second window.
+  let bestMeta: Record<string, unknown> | undefined;
   for (const windowBytes of EXIF_SCAN_WINDOWS) {
+    if (windowBytes >= file.size && bestMeta) break;
     let meta: Record<string, unknown> | undefined;
     try {
       const slice = file.slice(0, Math.min(windowBytes, file.size));
@@ -183,20 +199,21 @@ async function scanPhoto(
     } catch {
       continue;
     }
+    if (meta && (!bestMeta || Object.keys(meta).length > Object.keys(bestMeta).length)) {
+      bestMeta = meta;
+    }
     const gps = gpsFromMeta(meta);
-    if (gps) return { gps, meta };
-    // A window that read no segment at all is a miss; widen to the next one.
-    if (meta && Object.keys(meta).length > 0) return { gps: null, meta };
+    if (gps) return { gps, meta: bestMeta };
   }
 
   // Nothing parsed from a bounded window (truncated / exotic container). A
   // metadata caller still deserves the coordinates the quick pass can see.
   if (needMeta) {
     const coords = await gpsOnly(file);
-    if (coords) return { gps: coords, meta: undefined };
+    if (coords) return { gps: coords, meta: bestMeta };
   }
 
-  return { gps: null, meta: undefined };
+  return { gps: null, meta: bestMeta };
 }
 
 /** Timestamp + camera metadata; timestamp falls back to file.lastModified. */

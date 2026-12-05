@@ -80,11 +80,11 @@ export function DayMapPanel() {
   const dayRoutes = useStudioStore((state) => state.dayRoutes);
   const routing = useStudioStore((state) => state.routing);
   const [scope, setScope] = React.useState<"day" | "all">("day");
-  const [popupItemId, setPopupItemId] = React.useState<string | null>(null);
+  const [popupKey, setPopupKey] = React.useState<string | null>(null);
 
-  React.useEffect(() => {
-    setPopupItemId(null);
-  }, [selectedDay]);
+  function markerKey(marker: DayMapEntity) {
+    return `${marker.dayIndex}:${marker.markerKind}:${marker.itemId}`;
+  }
 
   const markers = React.useMemo(
     () => projectToGeoEntities(trip, scope === "all" ? "all" : selectedDay),
@@ -117,7 +117,7 @@ export function DayMapPanel() {
   const legs = dayLegs[selectedDay];
   const selectedRoute = dayRoutes[selectedDay] ?? null;
   const popup = markers.find(
-    (marker) => marker.itemId === popupItemId && marker.dayIndex !== undefined,
+    (marker) => markerKey(marker) === popupKey && marker.dayIndex !== undefined,
   );
   const dayMarkers =
     scope === "all"
@@ -127,13 +127,13 @@ export function DayMapPanel() {
   function selectMarker(marker: DayMapEntity) {
     selectItem(marker.itemId);
     if (scope === "all") setSelectedDay(marker.dayIndex);
-    setPopupItemId(marker.itemId);
+    setPopupKey(markerKey(marker));
   }
 
   function locate(marker: DayMapEntity) {
     if (scope === "all") setSelectedDay(marker.dayIndex);
     focusItem(marker.itemId);
-    setPopupItemId(null);
+    setPopupKey(null);
   }
 
   return (
@@ -263,7 +263,7 @@ export function DayMapPanel() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => setPopupItemId(null)}
+                    onClick={() => setPopupKey(null)}
                     className="grid h-5 w-5 shrink-0 place-items-center rounded text-muted-foreground/50 hover:text-foreground"
                     aria-label="关闭浮层"
                   >
@@ -276,7 +276,7 @@ export function DayMapPanel() {
                     data-testid="map-popup-detail"
                     onClick={() => {
                       openDetail(popup.itemId);
-                      setPopupItemId(null);
+                      setPopupKey(null);
                     }}
                     className="flex flex-1 items-center justify-center gap-1 py-1.5 text-[8.5px] text-clay hover:bg-clay/[0.05]"
                   >
@@ -368,7 +368,7 @@ export function DayMapPanel() {
                 const Icon = meta.icon;
                 const selected = activeItemId === marker.itemId;
                 return (
-                  <li key={marker.id}>
+                  <li key={markerKey(marker)}>
                     <button
                       type="button"
                       onClick={() => {

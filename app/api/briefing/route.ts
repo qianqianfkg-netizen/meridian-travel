@@ -15,6 +15,8 @@ import {
   aiErrorResponse,
   aiSuccess,
 } from "@/lib/server/ai-http";
+import { createAiDeadline } from "@/lib/server/llm";
+import { readHeaderRuntimeConfig } from "@/lib/server/ai-config";
 import { enforceRateLimit } from "@/lib/server/rate-limit";
 
 export const runtime = "nodejs";
@@ -36,10 +38,15 @@ const STREAM_HEADER = "x-meridian-stream";
 function streamBriefing(payload: {
   countryName: string;
   forceRefresh: boolean;
+  byok: boolean;
 }) {
   const encoder = new TextEncoder();
   let closed = false;
   let heartbeat: ReturnType<typeof setInterval> | null = null;
+  const abort = new AbortController();
+  const deadline = createAiDeadline(55_000);
+  const abortDeadline = () => abort.abort();
+  deadline.signal.addEventListener("abort", abortDeadline);
 
   const stopHeartbeat = () => {
     if (heartbeat) {
@@ -57,11 +64,13 @@ function streamBriefing(payload: {
         } catch {
           closed = true;
           stopHeartbeat();
+          abort.abort();
         }
       };
       const finish = (text: string) => {
         if (closed) return;
         stopHeartbeat();
+        deadline.signal.removeEventListener("abort", abortDeadline);
         // Write the final payload *before* marking the stream closed.
         try {
           controller.enqueue(encoder.encode(`\n${text}\n`));
@@ -80,7 +89,10 @@ function streamBriefing(payload: {
       send("\n");
       heartbeat = setInterval(() => send("\n"), 2_000);
 
-      generateCountryBriefing(payload.countryName, payload.forceRefresh)
+      generateCountryBriefing(payload.countryName, payload.forceRefresh, {
+        deadline,
+        byok: payload.byok,
+      })
         .then((result) => {
           try {
             finish(JSON.stringify(CountryBriefingResponseSchema.parse(result)));
@@ -117,10 +129,10 @@ function streamBriefing(payload: {
         });
     },
     cancel() {
-      // Client disconnected: stop heartbeats. Generation itself is allowed to
-      // finish (tokens are already in flight) but enqueues become no-ops.
       closed = true;
       stopHeartbeat();
+      abort.abort();
+      deadline.signal.removeEventListener("abort", abortDeadline);
     },
   });
 
@@ -156,21 +168,28 @@ export async function POST(request: NextRequest) {
 
     if (isModule2) {
       const payload = CountryBriefingRequestSchema.parse(raw);
+      const deadline = createAiDeadline(55_000);
+      const byok = Boolean(readHeaderRuntimeConfig()?.apiKey?.trim());
       if (request.headers.get(STREAM_HEADER) === "1") {
         return streamBriefing({
           countryName: payload.countryName,
           forceRefresh: Boolean(payload.forceRefresh),
+          byok,
         });
       }
       const result = await generateCountryBriefing(
         payload.countryName,
         payload.forceRefresh,
+        { deadline, byok },
       );
       return aiSuccess(CountryBriefingResponseSchema.parse(result));
     }
 
     const legacy = BriefingRequestSchema.parse(raw);
-    const result = await generateCountryBriefing(legacy.query, false);
+    const result = await generateCountryBriefing(legacy.query, false, {
+      deadline: createAiDeadline(55_000),
+      byok: Boolean(readHeaderRuntimeConfig()?.apiKey?.trim()),
+    });
     return aiSuccess(
       BriefingResponseSchema.parse({
         source: result.source === "ai" ? "ai" : "mock",

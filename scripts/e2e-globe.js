@@ -158,9 +158,9 @@ async function main() {
     if (/bigdatacloud|nominatim/i.test(request.url())) geocodeRequests += 1;
   });
 
-  await page.goto(`${BASE}/globe`, { waitUntil: "domcontentloaded" });
+  await page.goto(`${BASE}/globe?e2e=1`, { waitUntil: "domcontentloaded" });
   await waitFor(page, () => Boolean(window.__GLOBE_MAP__), null, 20_000);
-  await waitFor(page, () => window.__GLOBE_DEBUG__?.buckets.length === 6, null, 30_000);
+  await waitFor(page, () => window.__GLOBE_DEBUG__?.buckets.length === 7, null, 30_000);
   await page.waitForTimeout(2_500);
 
   const initial = await page.evaluate(() => window.__GLOBE_DEBUG__);
@@ -170,17 +170,18 @@ async function main() {
       false) && (await page.locator(".maplibregl-canvas").count()) === 1,
   );
   record(
-    "demo footprint · 24 frames / 6 cities",
+    "demo footprint · 24 frames / 7 cities",
     initial.photos === 24 &&
       initial.demo === true &&
-      initial.buckets.length === 6 &&
+      initial.buckets.length === 7 &&
       initial.demoCountries === 5,
     `photos=${initial.photos} cities=${initial.buckets.length} countries=${initial.demoCountries}`,
   );
   record(
     "demo covers the requested named cities",
     [
-      ["摩尔曼斯克", 6],
+      ["摩尔曼斯克", 3],
+      ["捷里别尔卡", 3],
       ["卡帕多奇亚", 5],
       ["伊斯坦布尔", 4],
       ["东京", 3],
@@ -218,10 +219,10 @@ async function main() {
   const turkeyCluster = page.locator('.globe-cluster-card[aria-label^="土耳其"]');
   const arcticCluster = page.locator('.globe-cluster-card[aria-label^="俄罗斯北极圈"]');
   record(
-    "low zoom merges adjacent cities into one country card",
-    // Exactly one card: the only low-zoom merge left is 卡帕多奇亚 + 伊斯坦布尔
-    // (9 photos, both in 土耳其). The retired arctic cluster must be gone.
-    clusterCount === 1 &&
+    "low zoom keeps known cities in separate country cards",
+    // Same-country cities may aggregate for display, but two named cities with
+    // different names must never be merged into one album.
+    clusterCount >= 1 &&
       (await turkeyCluster.count()) === 1 &&
       (await arcticCluster.count()) === 0,
     `cards=${clusterCount}`,
@@ -259,9 +260,9 @@ async function main() {
   );
   record(
     "high zoom splits the merge into one cover per city",
-    // Clicking the 土耳其 card must split it into its two cities while the four
-    // standalone cities stay put: 6 covers, one per city, no district split.
-    albumCount === 6 &&
+    // Clicking the 土耳其 card must split it into its two cities while the five
+    // standalone cities stay put: 7 covers, one per city, no district split.
+    albumCount === 7 &&
       (await istanbulMarker.count()) === 1 &&
       (await istanbulMarker
         .locator(".globe-album-marker__cover img")
@@ -270,14 +271,15 @@ async function main() {
   );
   record(
     "every cover is labelled by city + photo count",
-    markerAria.length === 6 &&
+    markerAria.length === 7 &&
       markerAria.sort().join("|") ===
         [
           "区域相册 伊斯坦布尔 · 4 张照片",
           "区域相册 卡帕多奇亚 · 5 张照片",
           "区域相册 东京 · 3 张照片",
+          "区域相册 捷里别尔卡 · 3 张照片",
           "区域相册 内罗毕 · 3 张照片",
-          "区域相册 摩尔曼斯克 · 6 张照片",
+          "区域相册 摩尔曼斯克 · 3 张照片",
           "区域相册 暹粒 · 3 张照片",
         ]
           .sort()
@@ -745,7 +747,7 @@ async function main() {
     "clear removes only the globe namespace and restores demo",
     clearedDb.keys.length === 0 &&
       (await page.evaluate(() => window.__GLOBE_DEBUG__.demo)) &&
-      (await page.evaluate(() => window.__GLOBE_DEBUG__.buckets.length)) === 6,
+      (await page.evaluate(() => window.__GLOBE_DEBUG__.buckets.length)) === 7,
     `keys=${clearedDb.keys.length} · buckets=${await page.evaluate(() => window.__GLOBE_DEBUG__.buckets.length)}`,
   );
   await page.screenshot({ path: "screenshots/m05-globe-cleared.png" });
@@ -859,8 +861,8 @@ async function main() {
   const mobile = await mobileContext.newPage();
   const mobileErrors = [];
   mobile.on("pageerror", (error) => mobileErrors.push(error.message));
-  await mobile.goto(`${BASE}/globe`, { waitUntil: "domcontentloaded" });
-  await waitFor(mobile, () => window.__GLOBE_DEBUG__?.buckets.length === 6, null, 30_000);
+  await mobile.goto(`${BASE}/globe?e2e=1`, { waitUntil: "domcontentloaded" });
+  await waitFor(mobile, () => window.__GLOBE_DEBUG__?.buckets.length === 7, null, 30_000);
   await mobile.waitForTimeout(1_500);
   const overflow = await mobile.evaluate(
     () => document.documentElement.scrollWidth - window.innerWidth,

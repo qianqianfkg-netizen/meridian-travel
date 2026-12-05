@@ -10,9 +10,11 @@ export const metadata: Metadata = {
 export default function BriefingPage({
   searchParams,
 }: {
-  searchParams?: { c?: string };
+  searchParams?: { c?: string | string[] };
 }) {
-  const initialCode = searchParams?.c?.trim().toUpperCase();
+  const raw = searchParams?.c;
+  const firstCode = Array.isArray(raw) ? raw[0] : raw;
+  const initialCode = firstCode?.trim().toUpperCase();
   return (
     <BriefingClient initialCode={initialCode?.length === 2 ? initialCode : undefined} />
   );

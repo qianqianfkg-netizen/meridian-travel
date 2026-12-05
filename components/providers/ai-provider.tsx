@@ -155,6 +155,8 @@ function AiSettingsDialog({
   const [baseUrl, setBaseUrl] = React.useState("");
   const [apiKey, setApiKey] = React.useState("");
   const [model, setModel] = React.useState("");
+  const [visionBaseUrl, setVisionBaseUrl] = React.useState("");
+  const [visionApiKey, setVisionApiKey] = React.useState("");
   const [visionModel, setVisionModel] = React.useState("");
   const [tavilyKey, setTavilyKey] = React.useState("");
   const [saving, setSaving] = React.useState(false);
@@ -170,6 +172,8 @@ function AiSettingsDialog({
     const runtime = readClientAiRuntime();
     setBaseUrl(runtime?.baseUrl ?? "");
     setModel(runtime?.model ?? "");
+    setVisionBaseUrl(runtime?.visionBaseUrl ?? "");
+    setVisionApiKey("");
     setVisionModel(runtime?.visionModel ?? "");
     setApiKey("");
     setTavilyKey("");
@@ -199,11 +203,14 @@ function AiSettingsDialog({
   async function persist(): Promise<AiEngineStatus | null> {
     const persistedBaseUrl = baseUrl.trim();
     const persistedModel = model.trim() || suggestedModelFor(persistedBaseUrl);
+    const persistedVisionBaseUrl = visionBaseUrl.trim();
     const persistedVision = visionModel.trim();
     const nextClientRuntime = {
       baseUrl: persistedBaseUrl,
       model: persistedModel,
+      visionBaseUrl: persistedVisionBaseUrl,
       visionModel: persistedVision,
+      visionApiKey: visionApiKey.trim() || undefined,
       apiKey: apiKey.trim() || undefined,
       tavilyKey: tavilyKey.trim() || undefined,
     };
@@ -214,7 +221,9 @@ function AiSettingsDialog({
         body: JSON.stringify({
           baseUrl: persistedBaseUrl || undefined,
           model: persistedModel || undefined,
+          visionBaseUrl: persistedVisionBaseUrl || undefined,
           visionModel: persistedVision || undefined,
+          visionApiKey: visionApiKey.trim() || undefined,
           apiKey: apiKey.trim() || undefined,
           tavilyKey: tavilyKey.trim() || undefined,
         }),
@@ -413,6 +422,25 @@ function AiSettingsDialog({
                   onChange={(event) => setVisionModel(event.target.value)}
                   aria-label="LLM Vision Model"
                   placeholder={suggestedModel}
+                  className="h-9 font-mono text-[11px]"
+                />
+              </Field>
+              <Field label="LLM_VISION_BASE_URL" hint="可选 · 自定义 Vision 地址需独立 Key">
+                <Input
+                  value={visionBaseUrl}
+                  onChange={(event) => setVisionBaseUrl(event.target.value)}
+                  aria-label="LLM Vision Base URL"
+                  placeholder="https://api.example.com/v1"
+                  className="h-9 font-mono text-[11px]"
+                />
+              </Field>
+              <Field label="LLM_VISION_API_KEY" hint="可选 · 自定义 Vision 地址必填，留空保持不变">
+                <Input
+                  type="password"
+                  value={visionApiKey}
+                  onChange={(event) => setVisionApiKey(event.target.value)}
+                  aria-label="LLM Vision API Key"
+                  autoComplete="off"
                   className="h-9 font-mono text-[11px]"
                 />
               </Field>

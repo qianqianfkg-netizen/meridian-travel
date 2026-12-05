@@ -758,11 +758,15 @@ export function currencyDigits(code: string) {
   return 2;
 }
 
-function normalise(value: string) {
+export function normalise(value: string) {
   return value
     .toLowerCase()
     .replace(/[\s·・,，.。'’"“”\-_/\\()（）]/g, "")
     .trim();
+}
+
+export function normaliseCountryKey(value: string) {
+  return normalise(value);
 }
 
 /**
@@ -772,6 +776,13 @@ function normalise(value: string) {
 export function findArchiveBriefing(query: string): CountryBriefing | null {
   const needle = normalise(query);
   if (!needle) return null;
+  const exact = archiveBriefings.find(
+    (item) =>
+      normalise(item.countryCode) === needle ||
+      normalise(item.countryName) === needle ||
+      normalise(item.nameEn ?? "") === needle,
+  );
+  if (exact) return exact;
   for (const [code, meta] of Object.entries(META)) {
     if (needle === code.toLowerCase()) {
       return archiveBriefings.find((item) => item.countryCode === code) ?? null;

@@ -42,8 +42,26 @@ import {
 } from "@/lib/ticket-parser";
 import { compressImageToDataUrl } from "@/lib/cover";
 import { useAi } from "@/components/providers/ai-provider";
-import type { OcrTransportResponse } from "@/types/ai";
 import { cn } from "@/lib/utils";
+
+type OcrTransportResponse = {
+  source: "llm";
+  ticket: {
+    type: "flight" | "train" | "bus" | "ferry" | "car";
+    code: string;
+    departurePlace: string;
+    arrivalPlace: string;
+    departureTime: string;
+    arrivalTime: string;
+    notes: string;
+    confidence?: number;
+  };
+  model: string;
+  elapsedMs: number;
+};
+
+const MAX_OCR_REQUEST_BYTES = 3_500_000;
+const VISION_CLIENT_TIMEOUT_MS = 20_000;
 
 type TicketSample = {
   id: string;
@@ -194,12 +212,21 @@ export function TicketDialog({
   const [samplePreview, setSamplePreview] = React.useState<string | null>(null);
   const [elapsedMs, setElapsedMs] = React.useState<number | null>(null);
   const [aiFallback, setAiFallback] = React.useState<string | null>(null);
+  const [cloudUploadAttempted, setCloudUploadAttempted] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
+  const jobIdRef = React.useRef(0);
+  const activeJobIdRef = React.useRef(0);
+  const abortRef = React.useRef<AbortController | null>(null);
 
   const fallbackDate = trip.days[selectedDay]?.date ?? new Date().toISOString().slice(0, 10);
 
   React.useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      jobIdRef.current += 1;
+      activeJobIdRef.current = jobIdRef.current;
+      abortRef.current?.abort();
+      return;
+    }
     setDraft(null);
     setRawText("");
     setImageFile(null);
@@ -213,6 +240,7 @@ export function TicketDialog({
     setEngine(null);
     setElapsedMs(null);
     setAiFallback(null);
+    setCloudUploadAttempted(false);
     setSamplePreview(null);
     setDayIndex(targetDay ?? useStudioStore.getState().selectedDay);
     setTab("image");
@@ -242,6 +270,9 @@ export function TicketDialog({
     setOcrError(null);
     setDraft(null);
     setSamplePreview(null);
+    jobIdRef.current += 1;
+    activeJobIdRef.current = jobIdRef.current;
+    abortRef.current?.abort();
   }
 
   function loadSample(sample: TicketSample) {
@@ -264,7 +295,12 @@ export function TicketDialog({
     });
   }
 
-  function useDraftFromVision(data: OcrTransportResponse, clientStarted: number) {
+  function useDraftFromVision(
+    data: OcrTransportResponse,
+    clientStarted: number,
+    jobId: number,
+  ) {
+    if (jobId !== activeJobIdRef.current) return;
     setDraft(visionTicketToDraft(data.ticket, fallbackDate));
     setRawText(data.ticket.notes || JSON.stringify(data.ticket, null, 2));
     setTab("text");
@@ -275,7 +311,8 @@ export function TicketDialog({
     });
   }
 
-  async function recogniseWithLocal(started: number) {
+  async function recogniseWithLocal(started: number, jobId: number) {
+    if (jobId !== activeJobIdRef.current) return;
     setEngine("local");
     let worker: Awaited<
       ReturnType<typeof import("tesseract.js").createWorker>
@@ -284,7 +321,10 @@ export function TicketDialog({
       const { createWorker } = await import("tesseract.js");
       worker = await createWorker(lang, 1, {
         logger: (message: { status: string; progress: number }) => {
-          if (message.status === "recognizing text") {
+          if (
+            message.status === "recognizing text" &&
+            jobId === activeJobIdRef.current
+          ) {
             setProgress(Math.round(message.progress * 100));
           }
         },
@@ -304,6 +344,7 @@ export function TicketDialog({
         : imageFile!;
       setProgress((current) => Math.max(current, 6));
       const result = await worker.recognize(target);
+      if (jobId !== activeJobIdRef.current) return;
       const text = result.data.text ?? "";
       if (!text.trim()) throw new Error("没有识别到文字");
       setRawText(text);
@@ -316,6 +357,7 @@ export function TicketDialog({
       });
     } catch (error) {
       console.error(error);
+      if (jobId !== activeJobIdRef.current) return;
       setOcrError(
         "本地 OCR 也未能完成识别（通常需要联网加载语言包）。可以改用「粘贴文本」或手动录入。",
       );
@@ -323,7 +365,7 @@ export function TicketDialog({
       if (worker) {
         await worker.terminate().catch(() => undefined);
       }
-      setBusy(false);
+      if (jobId === activeJobIdRef.current) setBusy(false);
     }
   }
 
@@ -332,11 +374,18 @@ export function TicketDialog({
       toast.message("先选择一张票据图片");
       return;
     }
+    jobIdRef.current += 1;
+    const jobId = jobIdRef.current;
+    activeJobIdRef.current = jobId;
+    abortRef.current?.abort();
+    const abort = new AbortController();
+    abortRef.current = abort;
     setBusy(true);
     setProgress(0);
     setOcrError(null);
     setDraft(null);
     setAiFallback(null);
+    setCloudUploadAttempted(false);
     setEngine(aiStatus?.vision ? "ai" : "local");
     setElapsedMs(null);
     const started = Date.now();
@@ -344,24 +393,55 @@ export function TicketDialog({
     // Primary: server-side Vision LLM. This is the fast path (2–5s).
     if (aiStatus?.vision) {
       try {
+        if (jobId !== activeJobIdRef.current) return;
         setProgress(12);
-        const image = await compressImageToDataUrl(imageFile, 1280, 0.82);
+        let image = await compressImageToDataUrl(imageFile, 1280, 0.82);
+        for (const step of [
+          { maxSize: 1024, quality: 0.78 },
+          { maxSize: 800, quality: 0.72 },
+          { maxSize: 640, quality: 0.65 },
+          { maxSize: 480, quality: 0.58 },
+        ]) {
+          const bytes = new TextEncoder().encode(JSON.stringify({ image })).byteLength;
+          if (bytes <= MAX_OCR_REQUEST_BYTES) break;
+          image = await compressImageToDataUrl(imageFile, step.maxSize, step.quality);
+        }
+        const body = JSON.stringify({ image });
+        const bodyBytes = new TextEncoder().encode(body).byteLength;
+        if (bodyBytes > MAX_OCR_REQUEST_BYTES) {
+          toast.error("图片压缩后仍超过 3.5MB，请使用更小的图片");
+          setOcrError("图片压缩后仍超过 3.5MB 安全上限");
+          setBusy(false);
+          return;
+        }
         setProgress(25);
-        const response = await fetch("/api/ocr/transport", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ image }),
-          signal: AbortSignal.timeout(8000),
-        });
+        const timeout = window.setTimeout(
+          () => abort.abort(new DOMException("vision timeout", "TimeoutError")),
+          VISION_CLIENT_TIMEOUT_MS,
+        );
+        let response: Response;
+        try {
+          response = await fetch("/api/ocr/transport", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body,
+            signal: abort.signal,
+          });
+        } finally {
+          window.clearTimeout(timeout);
+        }
+        if (jobId !== activeJobIdRef.current) return;
+        setCloudUploadAttempted(true);
         if (response.ok) {
           const data = (await response.json()) as OcrTransportResponse;
-          useDraftFromVision(data, started);
-          setBusy(false);
+          useDraftFromVision(data, started, jobId);
+          if (jobId === activeJobIdRef.current) setBusy(false);
           return;
         }
         const failure = (await response.json().catch(() => null)) as
           | { error?: string; code?: string }
           | null;
+        if (jobId !== activeJobIdRef.current) return;
         setAiFallback(
           `AI 视觉服务暂不可用，已自动切换到本地离线 OCR。${
             failure?.error ? `（${failure.error}）` : ""
@@ -371,6 +451,7 @@ export function TicketDialog({
           description: failure?.error,
         });
       } catch (error) {
+        if (jobId !== activeJobIdRef.current) return;
         setAiFallback(
           "AI 视觉请求超时或网络失败，已自动切换到本地离线 OCR。",
         );
@@ -379,7 +460,7 @@ export function TicketDialog({
     }
 
     setProgress(0);
-    await recogniseWithLocal(started);
+    await recogniseWithLocal(started, jobId);
   }
 
   function openAiSettings() {
@@ -935,8 +1016,10 @@ export function TicketDialog({
         <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border bg-card/95 px-6 py-3">
           <p className="hidden text-[9px] text-muted-foreground sm:block">
             {runningEngine === "local"
-              ? "本次识别使用本地 Tesseract · 图片未离开浏览器"
-              : "图片会压缩至 1280px 后发送给你配置的 Vision 模型"}
+              ? cloudUploadAttempted
+                ? "云端识别失败，最终结果由本地 Tesseract 产出 · 图片曾上传云端"
+                : "本次识别使用本地 Tesseract · 图片未离开浏览器"
+              : "图片会压缩后发送给你配置的 Vision 模型"}
           </p>
           <div className="ml-auto flex items-center gap-2">
             <Button

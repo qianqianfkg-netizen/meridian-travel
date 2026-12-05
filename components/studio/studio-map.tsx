@@ -436,9 +436,9 @@ export default function StudioMap({
       // Background upgrade from instant raster to OpenFreeMap vector.
       const vector = await probePositron();
       if (cancelled || !mapRef.current) return;
+      const bootToken = switchTokenRef.current;
       if (vector) {
         try {
-          switchTokenRef.current += 1;
           setSourceLabel("OpenFreeMap 矢量瓦片");
           setFallback(false);
           applyVectorStreet();
@@ -448,6 +448,7 @@ export default function StudioMap({
           setSourceLabel("Esri World Street Map 栅格兜底");
         }
       } else {
+        if (bootToken !== switchTokenRef.current) return;
         setFallback(true);
         setActiveLabel(STREET_RASTER_LABEL);
         setSourceLabel("Esri World Street Map 栅格兜底");
@@ -498,15 +499,24 @@ export default function StudioMap({
     );
     markersRef.current.forEach(({ element }) => {
       const id = element.dataset.itemId ?? "";
-      element.classList.toggle("meridian-pin--active", active.has(id));
-      element.classList.toggle("meridian-pin--selected", selectedItemId === id);
+      const day = element.dataset.dayIndex ?? "";
+      const role = element.dataset.markerKind ?? "";
+      const composite = `${day}:${role}:${id}`;
+      element.classList.toggle(
+        "meridian-pin--active",
+        active.has(id) || active.has(composite),
+      );
+      element.classList.toggle(
+        "meridian-pin--selected",
+        selectedItemId === id || selectedItemId === composite,
+      );
     });
   }, [markers, selectedItemId, hoveredItemId, loaded]);
 
   /* ---------------- fitBounds ---------------- */
 
   const markerKey = markers
-    .map((marker) => `${marker.id}:${marker.coordinates.lat.toFixed(5)},${marker.coordinates.lng.toFixed(5)}`)
+    .map((marker) => `${marker.dayIndex}:${marker.markerKind}:${marker.itemId}`)
     .join("|");
 
   React.useEffect(() => {
@@ -539,6 +549,7 @@ export default function StudioMap({
     const map = mapRef.current;
     if (!map || switching) return;
     switchTokenRef.current += 1;
+    const token = switchTokenRef.current;
     window.clearTimeout(vectorFallbackTimerRef.current);
     setMode(next);
     setSwitching(true);
@@ -562,7 +573,7 @@ export default function StudioMap({
     setSourceLabel("街道栅格已就绪 · 探测 OpenFreeMap…");
     map.setStyle(RASTER_STREET_STYLE, { diff: false });
     const vector = await probePositron();
-    if (!mapRef.current) return;
+    if (!mapRef.current || token !== switchTokenRef.current) return;
     if (vector) {
       setSourceLabel("OpenFreeMap 矢量瓦片");
       setFallback(false);

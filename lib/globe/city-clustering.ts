@@ -28,7 +28,18 @@ export function getPlaceLanguage(): PlaceLanguage {
   return placeLanguage;
 }
 
-const memoryCache = new Map<string, ResolvedPlace | null>();
+type CacheEntry = { place: ResolvedPlace | null; expiresAt?: number };
+const memoryCache = new Map<string, CacheEntry>();
+const NO_RESULT_TTL_MS = 10 * 60_000;
+const MAX_RETRY_AFTER_MS = 60_000;
+
+export function clearGeocodeMemoryCache(): void {
+  memoryCache.clear();
+}
+
+function truncateCoordinates(lat: number, lng: number): { lat: number; lng: number } {
+  return { lat: Math.trunc(lat * 100) / 100, lng: Math.trunc(lng * 100) / 100 };
+}
 
 function cacheKey(lat: number, lng: number): string {
   return `${placeLanguage}:${lat.toFixed(1)},${lng.toFixed(1)}`;
@@ -55,13 +66,38 @@ function clean(value: unknown): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
-function sameCity(a: ResolvedPlace, b: ResolvedPlace): boolean {
+function sameCity(
+  a: { city?: string; country?: string },
+  b: { city?: string; country?: string },
+): boolean {
   return (
-    a.city.trim().toLowerCase() === b.city.trim().toLowerCase() &&
+    (a.city?.trim().toLowerCase() ?? "") === (b.city?.trim().toLowerCase() ?? "") &&
     (!a.country ||
       !b.country ||
       a.country.trim().toLowerCase() === b.country.trim().toLowerCase())
   );
+}
+
+class TemporaryGeocodeError extends Error {
+  constructor(
+    message: string,
+    readonly retryAfterMs?: number,
+  ) {
+    super(message);
+  }
+}
+
+function retryAfterMs(header: string | null): number | undefined {
+  if (!header) return undefined;
+  const seconds = Number(header);
+  const until = Date.parse(header);
+  if (Number.isFinite(seconds)) {
+    return Math.min(MAX_RETRY_AFTER_MS, Math.max(0, seconds * 1000));
+  }
+  if (Number.isFinite(until)) {
+    return Math.min(MAX_RETRY_AFTER_MS, Math.max(0, until - Date.now()));
+  }
+  return undefined;
 }
 
 export function cityKeyOf(place: { city: string; country: string }): string {
@@ -100,10 +136,26 @@ async function throttleNominatim(): Promise<void> {
 }
 
 async function fetchJson(url: string): Promise<unknown> {
-  const response = await fetch(url, {
-    signal: AbortSignal.timeout(ONLINE_TIMEOUT_MS),
-    headers: { Accept: "application/json" },
-  });
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      signal: AbortSignal.timeout(ONLINE_TIMEOUT_MS),
+      headers: { Accept: "application/json" },
+    });
+  } catch (error) {
+    throw new TemporaryGeocodeError(
+      error instanceof Error ? error.message : "network error",
+    );
+  }
+  if (response.status === 429) {
+    throw new TemporaryGeocodeError(
+      `geocode ${response.status}`,
+      retryAfterMs(response.headers.get("Retry-After")),
+    );
+  }
+  if (response.status >= 500) {
+    throw new TemporaryGeocodeError(`geocode ${response.status}`);
+  }
   if (!response.ok) throw new Error(`geocode ${response.status}`);
   return response.json();
 }
@@ -113,10 +165,9 @@ async function bigDataCloud(
   lng: number,
 ): Promise<ResolvedPlace | null> {
   if (placeLanguage !== "en") return null;
+  const query = truncateCoordinates(lat, lng);
   const data = (await fetchJson(
-    `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat.toFixed(
-      5,
-    )}&longitude=${lng.toFixed(5)}&localityLanguage=en`,
+    `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${query.lat}&longitude=${query.lng}&localityLanguage=en`,
   )) as {
     city?: string;
     locality?: string;
@@ -141,10 +192,9 @@ async function nominatim(
   lng: number,
 ): Promise<ResolvedPlace | null> {
   await throttleNominatim();
+  const query = truncateCoordinates(lat, lng);
   const data = (await fetchJson(
-    `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat.toFixed(
-      5,
-    )}&lon=${lng.toFixed(5)}&zoom=10&addressdetails=1&accept-language=${placeLanguage}`,
+    `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${query.lat}&lon=${query.lng}&zoom=10&addressdetails=1&accept-language=${placeLanguage}`,
   )) as { address?: Record<string, string> };
   const address = data.address ?? {};
   const city =
@@ -177,43 +227,55 @@ async function geocodeCity(
   stats: BuildStats,
 ): Promise<ResolvedPlace> {
   const key = cacheKey(lat, lng);
-  if (memoryCache.has(key)) {
-    const cached = memoryCache.get(key);
-    // A cached null means both providers already failed for this cell; keep
-    // the photo on the globe with its coordinate caption instead of retrying
-    // on every rebuild.
-    return cached ?? coordinatePlace(lat, lng);
+  const cached = memoryCache.get(key);
+  if (cached) {
+    if (cached.expiresAt === undefined || cached.expiresAt > Date.now()) {
+      return cached.place ?? coordinatePlace(lat, lng);
+    }
+    memoryCache.delete(key);
   }
 
-  const persisted = await readCachedPlace(placeLanguage, lat, lng);
+  const query = truncateCoordinates(lat, lng);
+  const persisted = await readCachedPlace(placeLanguage, query.lat, query.lng);
   if (persisted) {
-    memoryCache.set(key, persisted);
+    memoryCache.set(key, { place: persisted });
     return persisted;
   }
 
+  let temporaryFailure: TemporaryGeocodeError | undefined;
   if (allowOnline) {
     stats.onlineCalls += 1;
     for (const provider of [bigDataCloud, nominatim]) {
       try {
-        const place = await provider(lat, lng);
+        const place = await provider(query.lat, query.lng);
         if (place) {
           const normalized = normalizePlace(place);
-          memoryCache.set(key, normalized);
-          void writeCachedPlace(placeLanguage, lat, lng, normalized);
+          memoryCache.set(key, { place: normalized });
+          void writeCachedPlace(placeLanguage, query.lat, query.lng, normalized);
           return normalized;
         }
-      } catch {
-        /* fall through to the next provider */
+      } catch (error) {
+        if (error instanceof TemporaryGeocodeError) {
+          temporaryFailure ??= error;
+          if (error.retryAfterMs) {
+            memoryCache.set(key, {
+              place: null,
+              expiresAt: Date.now() + error.retryAfterMs,
+            });
+          }
+        }
       }
     }
   }
 
   // Decoupled fallback: the photo still has GPS, it just gets a coordinate
-  // caption until the geocoder recovers.
-  const fallback = coordinatePlace(lat, lng);
-  memoryCache.set(key, null);
+  // caption. A genuine no-result gets a short TTL; 429/timeout/network failures
+  // stay retryable on the next rebuild.
+  if (!temporaryFailure) {
+    memoryCache.set(key, { place: null, expiresAt: Date.now() + NO_RESULT_TTL_MS });
+  }
   stats.fallbacks += 1;
-  return fallback;
+  return coordinatePlace(lat, lng);
 }
 
 export function photoPlace(photo: PhotoRecord): ResolvedPlace | null {
@@ -231,6 +293,55 @@ export function photoPlace(photo: PhotoRecord): ResolvedPlace | null {
 function timeOf(photo: { takenAt?: string }): number {
   const value = photo.takenAt ? Date.parse(photo.takenAt) : NaN;
   return Number.isFinite(value) ? value : Number.POSITIVE_INFINITY;
+}
+
+function coordinateLabel(city: string | undefined): boolean {
+  return /^-?\d+(?:\.\d+)?°[NS],\s*-?\d+(?:\.\d+)?°[EW]$/.test(
+    city?.trim() ?? "",
+  );
+}
+
+function isManualPlacement(photo: { placement?: string }): boolean {
+  return photo.placement === "manual" || photo.placement === "time-cluster";
+}
+
+function namedCandidate(place: {
+  city?: string;
+  source?: string;
+}): boolean {
+  return Boolean(place.city?.trim()) && place.source !== "offline";
+}
+
+function isPhysicalGps(photo: {
+  lat: number;
+  lng: number;
+  placement?: string;
+}): boolean {
+  return (
+    Number.isFinite(photo.lat) &&
+    Number.isFinite(photo.lng) &&
+    photo.placement !== "auto-day" &&
+    photo.placement !== "time-cluster"
+  );
+}
+
+function centroidOf(photos: PhotoRecord[]): { lat: number; lng: number } {
+  if (!photos.length) return { lat: 0, lng: 0 };
+  let sin = 0;
+  let cos = 0;
+  for (const photo of photos) {
+    const radians = (photo.lng * Math.PI) / 180;
+    sin += Math.sin(radians);
+    cos += Math.cos(radians);
+  }
+  if (Math.hypot(sin, cos) < 1e-12) {
+    return { lat: photos[0]!.lat, lng: photos[0]!.lng };
+  }
+  const lat = photos.reduce((sum, photo) => sum + photo.lat, 0) / photos.length;
+  let lng = (Math.atan2(sin, cos) * 180) / Math.PI;
+  if (lng < -180) lng += 360;
+  if (lng > 180) lng -= 360;
+  return { lat, lng };
 }
 
 /**
@@ -270,7 +381,8 @@ async function assignCities(
 
   function fill(lo: number, hi: number, place: ResolvedPlace) {
     for (let index = lo; index <= hi; index += 1) {
-      places.set(anchors[index]!.id, place);
+      const anchor = anchors[index]!;
+      if (!isManualPlacement(anchor)) places.set(anchor.id, place);
     }
   }
 
@@ -280,24 +392,50 @@ async function assignCities(
     placeLo: ResolvedPlace,
   ): Promise<void> {
     if (lo >= hi) {
-      places.set(anchors[hi]!.id, placeLo);
+      const anchor = anchors[hi]!;
+      if (!isManualPlacement(anchor)) places.set(anchor.id, placeLo);
       return;
     }
-    const distance = haversineKm(anchors[lo]!, anchors[hi]!);
+    const physical = anchors
+      .slice(lo, hi + 1)
+      .filter((photo) => isPhysicalGps(photo));
+    const probePoints = physical.length
+      ? physical.length <= 4
+        ? physical
+        : [0, 0.25, 0.5, 0.75, 1].map(
+            (fraction) => physical[Math.round(fraction * (physical.length - 1))]!,
+          )
+      : [];
+    let maxOffsetKm = 0;
+    for (let index = 1; index < probePoints.length; index += 1) {
+      maxOffsetKm = Math.max(
+        maxOffsetKm,
+        haversineKm(probePoints[0]!, probePoints[index]!),
+      );
+    }
+    const endpointDistance = haversineKm(anchors[lo]!, anchors[hi]!);
     const placeHi =
-      distance <= SAME_CITY_KM ? placeLo : await resolveIndex(hi);
-    if (distance <= SAME_CITY_KM || sameCity(placeLo, placeHi)) {
+      maxOffsetKm <= SAME_CITY_KM && endpointDistance <= SAME_CITY_KM
+        ? placeLo
+        : await resolveIndex(hi);
+    const sameShortCity =
+      sameCity(placeLo, placeHi) &&
+      endpointDistance <= CITY_MERGE_KM &&
+      maxOffsetKm <= SAME_CITY_KM;
+    if (maxOffsetKm <= SAME_CITY_KM && endpointDistance <= SAME_CITY_KM && sameShortCity) {
       fill(lo, hi, placeLo);
       return;
     }
     if (hi - lo <= 1) {
-      places.set(anchors[lo]!.id, placeLo);
-      places.set(anchors[hi]!.id, placeHi);
+      if (!isManualPlacement(anchors[lo]!)) places.set(anchors[lo]!.id, placeLo);
+      if (!isManualPlacement(anchors[hi]!)) places.set(anchors[hi]!.id, placeHi);
       return;
     }
     const mid = Math.floor((lo + hi) / 2);
     const placeMid = await resolveIndex(mid);
-    places.set(anchors[mid]!.id, placeMid);
+    if (!isManualPlacement(anchors[mid]!)) {
+      places.set(anchors[mid]!.id, placeMid);
+    }
     await propagate(lo, mid, placeLo);
     await propagate(mid, hi, placeMid);
   }
@@ -313,8 +451,36 @@ async function assignCities(
       end += 1;
     }
     const placeStart = await resolveIndex(start);
-    places.set(anchors[start]!.id, placeStart);
-    if (end > start) await propagate(start, end, placeStart);
+    if (!isManualPlacement(anchors[start]!)) {
+      places.set(anchors[start]!.id, placeStart);
+    }
+    if (end > start) {
+      const segment = anchors.slice(start, end + 1);
+      const segmentPhysical = segment.filter((photo) => isPhysicalGps(photo));
+      const segmentPoints = segmentPhysical.length
+        ? segmentPhysical.length <= 4
+          ? segmentPhysical
+          : [0, 0.25, 0.5, 0.75, 1].map(
+              (fraction) =>
+                segmentPhysical[
+                  Math.round(fraction * (segmentPhysical.length - 1))
+                ]!,
+            )
+        : [];
+      const maxSegmentOffsetKm = segmentPoints.reduce(
+        (max, point) => Math.max(max, haversineKm(anchors[start]!, point)),
+        0,
+      );
+      if (maxSegmentOffsetKm > SAME_CITY_KM) {
+        for (let index = start; index <= end; index += 1) {
+          const anchor = anchors[index]!;
+          if (isManualPlacement(anchor)) continue;
+          places.set(anchor.id, await resolveIndex(index));
+        }
+      } else {
+        await propagate(start, end, placeStart);
+      }
+    }
     start = end + 1;
   }
   return places;
@@ -350,10 +516,10 @@ export type UnplacedCluster = {
   photos: PendingLike[];
 };
 
-function pendingTime(record: PendingLike, offsetHours: number): number {
+function pendingTime(record: PendingLike): number {
   if (!record.takenAt) return NaN;
   const value = Date.parse(record.takenAt);
-  return Number.isFinite(value) ? value + offsetHours * 3600_000 : NaN;
+  return Number.isFinite(value) ? value : NaN;
 }
 
 /**
@@ -364,7 +530,6 @@ function pendingTime(record: PendingLike, offsetHours: number): number {
 export function planPendingPlacement(
   located: PhotoRecord[],
   pending: PendingLike[],
-  offsetHours = 0,
 ): { placed: PendingPlacement[]; clusters: UnplacedCluster[] } {
   if (!pending.length) return { placed: [], clusters: [] };
   const anchors = located
@@ -374,7 +539,7 @@ export function planPendingPlacement(
   const remaining: Array<{ record: PendingLike; time: number }> = [];
 
   for (const record of pending) {
-    const time = pendingTime(record, offsetHours);
+    const time = pendingTime(record);
     if (!Number.isFinite(time)) {
       remaining.push({ record, time: Number.POSITIVE_INFINITY });
       continue;
@@ -518,7 +683,10 @@ export async function buildAlbumBuckets(
 
   const places = await assignCities(located, allowOnline, stats);
   const patched = located.map((photo) => {
-    const place = places.get(photo.id) ?? coordinatePlace(photo.lat, photo.lng);
+    const place =
+      places.get(photo.id) ??
+      photoPlace(photo) ??
+      coordinatePlace(photo.lat, photo.lng);
     return {
       ...photo,
       country: place.country,
@@ -536,34 +704,39 @@ export async function buildAlbumBuckets(
     country: string;
     countryCode?: string;
     source: ResolvedPlace["source"];
-    lat: number;
-    lng: number;
     photos: PhotoRecord[];
   };
   const groups: CityGroup[] = [];
   for (const photo of patched) {
-    const place = photoPlace(photo)!;
-    let group = groups.find(
-      (candidate) =>
-        cityKeyOf(candidate) === cityKeyOf(place) ||
-        haversineKm(candidate, photo) <= CITY_MERGE_KM,
-    );
+    const place =
+      places.get(photo.id) ??
+      photoPlace(photo) ??
+      coordinatePlace(photo.lat, photo.lng);
+    const named = namedCandidate(place);
+    let group = groups.find((candidate) => {
+      const sameKey = cityKeyOf(candidate) === cityKeyOf(place);
+      if (named) return sameKey;
+      if (sameKey) return true;
+      if (
+        !place.city ||
+        (namedCandidate(candidate) && !coordinateLabel(candidate.city))
+      ) {
+        return false;
+      }
+      const candidateAnchor = candidate.photos[0]!;
+      return haversineKm(candidateAnchor, photo) <= CITY_MERGE_KM;
+    });
     if (!group) {
       group = {
         city: place.city,
         country: place.country,
         countryCode: place.countryCode,
         source: place.source,
-        lat: photo.lat,
-        lng: photo.lng,
         photos: [],
       };
       groups.push(group);
     }
     group.photos.push(photo);
-    const count = group.photos.length;
-    group.lat = (group.lat * (count - 1) + photo.lat) / count;
-    group.lng = (group.lng * (count - 1) + photo.lng) / count;
   }
 
   const buckets: AlbumBucket[] = groups.map((group) => {
@@ -585,6 +758,9 @@ export async function buildAlbumBuckets(
       ),
     ];
     const key = cityKeyOf(group);
+    const physical = photos.filter(isPhysicalGps);
+    const rawCenter = centroidOf(physical.length ? physical : photos);
+    const center = truncateCoordinates(rawCenter.lat, rawCenter.lng);
     return {
       id: `city:${key}`,
       key,
@@ -594,8 +770,8 @@ export async function buildAlbumBuckets(
       district: "",
       label: group.city,
       sublabel: `${group.country || "未知区域"} · ${photos.length} 张`,
-      lat: group.lat,
-      lng: group.lng,
+      lat: center.lat,
+      lng: center.lng,
       photos,
       count: photos.length,
       cover,

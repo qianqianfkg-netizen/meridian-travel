@@ -8,6 +8,7 @@ export type TicketDraft = {
   fromName: string;
   toName: string;
   date: string;
+  arriveDate?: string;
   departTime: string;
   arriveTime: string;
   seat: string;
@@ -113,6 +114,21 @@ function label(text: string, patterns: RegExp[]): string {
   return "";
 }
 
+function labelledTime(text: string, patterns: RegExp[]): string {
+  for (const pattern of patterns) {
+    const match = pattern.exec(text);
+    if (match?.[1]) return `${match[1].padStart(2, "0")}:${match[2]}`;
+  }
+  return "";
+}
+
+function nextDay(date: string): string {
+  const parsed = new Date(`${date}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime())) return date;
+  parsed.setUTCDate(parsed.getUTCDate() + 1);
+  return parsed.toISOString().slice(0, 10);
+}
+
 function expandPlace(value: string): string {
   const trimmed = value.trim();
   const code = trimmed.toUpperCase();
@@ -131,9 +147,21 @@ export function parseTicketText(
     normaliseDate(text) ??
     (/(\d{4}-\d{2}-\d{2})/.exec(text)?.[1] || fallbackDate);
 
-  const times = [...text.matchAll(/\b([01]?\d|2[0-3]):([0-5]\d)\b/g)].map(
-    (match) => `${String(match[1]).padStart(2, "0")}:${match[2]}`,
-  );
+  const departTime = labelledTime(text, [
+    /(?:departure|depart|起飞|出发|发车|开|出发时间|起飞时间)\s*[:：]?\s*(?:at\s*)?\b([01]?\d|2[0-3]):([0-5]\d)\b/i,
+    /\bdep\s*[:：]?\s*([01]?\d|2[0-3]):([0-5]\d)\b/i,
+  ]);
+  const arriveTime = labelledTime(text, [
+    /(?:arrival|arrive|到达|抵达|到达时间|抵达时间|终到)\s*[:：]?\s*(?:at\s*)?\b([01]?\d|2[0-3]):([0-5]\d)\b/i,
+    /\bara\s*[:：]?\s*([01]?\d|2[0-3]):([0-5]\d)\b/i,
+  ]);
+  const times = [
+    ...(departTime ? [departTime] : []),
+    ...(arriveTime ? [arriveTime] : []),
+    ...[...text.matchAll(/\b([01]?\d|2[0-3]):([0-5]\d)\b/g)]
+      .map((match) => `${String(match[1]).padStart(2, "0")}:${match[2]}`)
+      .filter((time) => time !== departTime && time !== arriveTime),
+  ];
 
   const flightCode =
     /\b([A-Z]{2}|[A-Z]\d|\d[A-Z])\s?(\d{2,4})\b/.exec(upper)?.[0]?.replace(/\s/g, "") ??
@@ -223,6 +251,8 @@ export function parseTicketText(
     fromName,
     toName,
     date,
+    arriveDate:
+      arriveTime && departTime && arriveTime < departTime ? nextDay(date) : undefined,
     departTime: times[0] ?? "",
     arriveTime: times[1] ?? "",
     seat,
@@ -239,8 +269,8 @@ export function draftToTicket(draft: TicketDraft): TransportTicket {
       ? `${draft.date}T${draft.departTime}:00`
       : undefined;
   const arriveAt =
-    draft.date && draft.arriveTime
-      ? `${draft.date}T${draft.arriveTime}:00`
+    (draft.arriveDate ?? draft.date) && draft.arriveTime
+      ? `${draft.arriveDate ?? draft.date}T${draft.arriveTime}:00`
       : undefined;
   return {
     id: uid("ticket"),
@@ -275,11 +305,13 @@ export function visionTicketToDraft(
 ): TicketDraft {
   const dateMatch = /(\d{4}-\d{2}-\d{2})/.exec(ticket.departureTime);
   const date = dateMatch?.[1] ?? fallbackDate;
+  const arrivalDateMatch = /(\d{4}-\d{2}-\d{2})/.exec(ticket.arrivalTime);
+  const parsedArriveDate = arrivalDateMatch?.[1] ?? null;
   const timeMatch = /(\d{1,2}):(\d{2})/.exec(ticket.departureTime);
   const departTime = timeMatch
     ? `${String(timeMatch[1]).padStart(2, "0")}:${timeMatch[2]}`
     : "";
-  const arrivalMatch = /(\d{1,2}):(\d{2})/.exec(ticket.arrivalTime);
+  const arrivalMatch = /(\d{1,2}):(\d{2})/.exec(ticket.arrivalTime.replace(/\d{4}-\d{2}-\d{2}/, ""));
   const arriveTime = arrivalMatch
     ? `${String(arrivalMatch[1]).padStart(2, "0")}:${arrivalMatch[2]}`
     : "";
@@ -303,6 +335,7 @@ export function visionTicketToDraft(
     fromName: ticket.departurePlace,
     toName: ticket.arrivalPlace,
     date,
+    arriveDate: parsedArriveDate ?? undefined,
     departTime,
     arriveTime,
     seat,

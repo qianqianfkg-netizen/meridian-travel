@@ -12,6 +12,7 @@ import { TripSchema, type Trip } from "@/types/schema";
 export const LOCAL_TRIPS_KEY = "meridian:trips:local:v1";
 /** Legacy single-trip snapshot written by older Studio builds. */
 export const LEGACY_STUDIO_TRIP_KEY = "meridian:studio:last-trip:v1";
+export const LEGACY_TRIP_MIRROR_KEY = LEGACY_STUDIO_TRIP_KEY;
 export const TRIPS_UPDATED_EVENT = "meridian:trips-updated";
 const TOMBSTONES_KEY = "meridian:trips:tombstones:v1";
 

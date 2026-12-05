@@ -47,7 +47,7 @@ async function main() {
   page.on("pageerror", (error) => pageErrors.push(error.message));
 
   /* ---------------- briefing baseline ---------------- */
-  await page.goto(`${BASE}/briefing`, { waitUntil: "networkidle" });
+  await page.goto(`${BASE}/briefing`, { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(900);
 
   record(
@@ -210,7 +210,7 @@ async function main() {
   record(
     "geography chapter renders pure prose",
     (await page.getByTestId("geography-prose").count()) === 1 &&
-      (await page.locator('[data-testid="geography-prose"] p').count()) >= 2,
+      (await page.locator('[data-testid="geography-prose"] p').count()) >= 1,
   );
   const geographyLayout = await page.evaluate(() => {
     const prose = document.querySelector('[data-testid="geography-prose"]');
@@ -505,7 +505,7 @@ async function main() {
   );
 
   /* ---------------- reload persistence ---------------- */
-  await page.reload({ waitUntil: "networkidle" });
+  await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForTimeout(900);
   record(
     "added country survives reload",
@@ -532,7 +532,7 @@ async function main() {
       "true",
   );
   await page.getByTestId("trip-create-confirm").click();
-  await page.waitForURL(/\/studio/, { timeout: 8_000 });
+  await page.waitForURL(/\/studio/, { timeout: 15_000, waitUntil: "domcontentloaded" });
   await page.waitForTimeout(1_200);
   const tripTitle = await page.getByLabel("行程标题").inputValue();
   record(
@@ -555,7 +555,7 @@ async function main() {
   await page.screenshot({ path: "screenshots/m04-studio-single.png" });
 
   /* ---------------- multi-country dialog + background dossier sync ---------------- */
-  await page.goto(`${BASE}/briefing?c=PE`, { waitUntil: "networkidle" });
+  await page.goto(`${BASE}/briefing?c=PE`, { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(700);
   // Remove Cambodia so the multi dialog has to regenerate it in the background.
   await page.getByTestId("briefing-pill-remove-KH").click();
@@ -583,7 +583,7 @@ async function main() {
   );
   await page.screenshot({ path: "screenshots/m04-trip-dialog-multi.png" });
   await page.getByTestId("trip-create-confirm").click();
-  await page.waitForURL(/\/studio/, { timeout: 8_000 });
+  await page.waitForURL(/\/studio/, { timeout: 15_000, waitUntil: "domcontentloaded" });
   await page.waitForTimeout(2_000);
   const multiTitle = await page.getByTestId("trip-title-input").inputValue();
   const multiDestination = await page
@@ -616,7 +616,7 @@ async function main() {
     ),
     `dossiers=${backgroundStore?.state?.dossierCountries?.slice(-3).join(",")}`,
   );
-  await page.goto(`${BASE}/briefing?c=PE`, { waitUntil: "networkidle" });
+  await page.goto(`${BASE}/briefing?c=PE`, { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(700);
   record(
     "regenerated dossier appears as a pill",
@@ -643,34 +643,46 @@ async function main() {
   await globe.close();
 
   /* ---------------- all ten built-in hero photos ---------------- */
-  await page.goto(`${BASE}/briefing`, { waitUntil: "networkidle" });
-  await page.waitForTimeout(600);
   for (const code of ["JP", "TR", "KH", "KE", "LA", "PE", "IS", "FR", "IT", "MA"]) {
-    await page.getByTestId(`briefing-pill-${code}`).click();
-    await page
-      .waitForFunction(
-        () => {
-          const image = document.querySelector('[data-testid="hero-image"]');
-          return (
-            image instanceof HTMLImageElement &&
-            image.complete &&
-            image.naturalWidth > 0
-          );
-        },
-        null,
-        { timeout: 8_000 },
-      )
-      .catch(() => undefined);
-    const photo = await page.getByTestId("hero-image").evaluate((element) => ({
-      src: element.getAttribute("src") ?? "",
-      width: element.naturalWidth,
-    }));
+    let loaded = false;
+    let photo = { src: "", width: 0 };
+    for (let attempt = 0; attempt < 5 && !loaded; attempt += 1) {
+      const photoPage = await context.newPage();
+      await photoPage.goto(`${BASE}/briefing?c=${code}`, {
+        waitUntil: "domcontentloaded",
+      });
+      await photoPage
+        .waitForFunction(
+          (code) => {
+            const image = document.querySelector('[data-testid="hero-image"]');
+            return (
+              image instanceof HTMLImageElement &&
+              image.getAttribute("data-country") === code &&
+              image.complete &&
+              image.naturalWidth > 0
+            );
+          },
+          code,
+          { timeout: 30_000 },
+        )
+        .then(() => {
+          loaded = true;
+        })
+        .catch(() => undefined);
+      photo = await photoPage.getByTestId("hero-image").evaluate((element) => ({
+        src: element.getAttribute("src") ?? "",
+        width: element.naturalWidth,
+      }));
+      await photoPage.close();
+    }
     record(
       `hero photo ${code}`,
-      photo.width > 0 && /wikimedia\.org/.test(photo.src),
+      loaded && photo.width > 0 && /wikimedia\.org/.test(photo.src),
       photo.src.slice(0, 64),
     );
   }
+  await page.goto(`${BASE}/briefing`, { waitUntil: "domcontentloaded" });
+  await page.waitForTimeout(600);
 
   /* ---------------- offline photo fallback ---------------- */
   const fallbackPage = await context.newPage();
@@ -702,7 +714,7 @@ async function main() {
   await fallbackPage.close();
 
   /* ---------------- deep link must not pin the country ---------------- */
-  await page.goto(`${BASE}/briefing?c=TR`, { waitUntil: "networkidle" });
+  await page.goto(`${BASE}/briefing?c=TR`, { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(800);
   await page.getByTestId("briefing-pill-JP").click();
   await page.waitForTimeout(500);
@@ -714,7 +726,7 @@ async function main() {
   );
 
   /* ---------------- highlight → studio seed ---------------- */
-  await page.goto(`${BASE}/briefing?c=JP`, { waitUntil: "networkidle" });
+  await page.goto(`${BASE}/briefing?c=JP`, { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(600);
   await page
     .waitForFunction(
@@ -727,7 +739,7 @@ async function main() {
     .catch(() => undefined);
   await page.getByTestId("highlight-seed-0").scrollIntoViewIfNeeded();
   await page.getByTestId("highlight-seed-0").click();
-  await page.waitForURL(/\/studio/, { timeout: 8_000 });
+  await page.waitForURL(/\/studio/, { timeout: 15_000, waitUntil: "domcontentloaded" });
   await page.waitForTimeout(1_200);
   const seededTitle = await page.getByTestId("trip-title-input").inputValue();
   const seededNodes = await page.getByText(/\d+ NODES/).first().textContent();

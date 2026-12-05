@@ -13,7 +13,11 @@ import {
 } from "@/types/atom";
 import type { GeoEntity } from "@/types/schema";
 import type { AiResearchHit } from "@/types/ai";
-import { resolveAiConfig } from "@/lib/server/ai-config";
+import {
+  readHeaderRuntimeConfig,
+  resolveAiConfig,
+  resolveAiConfigRuntime,
+} from "@/lib/server/ai-config";
 import { chatJson, researchToContext, searchWeb } from "@/lib/server/llm";
 import {
   atomCacheStore,
@@ -1201,7 +1205,9 @@ async function safeWriteCache(
   kind: "attraction" | "restaurant" | "mixed",
   atoms: DestinationAtom[],
   meta: { destination: string; city?: string },
+  options: { byok?: boolean } = {},
 ) {
+  if (options.byok) return;
   try {
     await writeAtomsCache(key, kind, atoms, meta);
   } catch (error) {
@@ -1362,10 +1368,6 @@ export async function generateAttractionAtoms(
 
     if (config.apiKey) {
       try {
-        const research = await searchWeb(
-          `${destination} 攻略 ${rawText.slice(0, 80)}`,
-          3,
-        );
         const draft = await chatJson({
           system: PASTE_ATOM_SYSTEM,
           user: pasteAtomUserPrompt(destination, rawText.slice(0, 20_000)),
@@ -1425,7 +1427,7 @@ export async function generateAttractionAtoms(
           attractions: finalAttractions,
           restaurants: finalRestaurants,
           entities: atoms.map(atomToGeoEntity),
-          research: researchPayload(research),
+          research: researchPayload([]),
           notice: `🧩 已由 ${config.model} 从原文拆解出 ${finalAttractions.length} 个景点、${finalRestaurants.length} 个餐厅；已自动补全坐标与客观字段。`,
           elapsedMs: Date.now() - started,
           engine: engineMeta(config, calibrated.geocoded),
@@ -1485,7 +1487,10 @@ export async function generateAttractionAtoms(
   }
 
   /* ---------------------------- search mode -------------------------- */
-  const cacheKey = attractionCacheKey(destination);
+  const cacheKey = attractionCacheKey(destination, {
+    theme: input.theme,
+    limit: count,
+  });
   if (!input.forceRefresh && granularity !== "landmark") {
     const hit = await readAtomsCache(cacheKey, "attraction");
     if (hit?.atoms.length) {
@@ -1643,10 +1648,21 @@ export async function generateAttractionAtoms(
     // Latency budget: at most one external geocode lookup per search request.
     const calibrated = await safeCalibrate(focused, { maxLookups: 1 });
     const attractions = calibrated.atoms;
-    await safeWriteCache(cacheKey, "attraction", attractions, {
-      destination,
-      city: archive?.destination,
-    });
+    await safeWriteCache(
+      cacheKey,
+      "attraction",
+      attractions,
+      {
+        destination,
+        city: archive?.destination,
+      },
+      {
+        byok: Boolean(
+          resolveAiConfigRuntime()?.apiKey?.trim() ||
+            readHeaderRuntimeConfig()?.apiKey?.trim(),
+        ),
+      },
+    );
     return {
       source: "ai",
       cached: false,
@@ -1729,7 +1745,9 @@ export async function generateRestaurantAtoms(
   const granularity = atomGranularity(destination, archive, landmark);
   // Latency budget: 3–4 restaurants only.
   const count = input.count && input.count > 0 ? Math.min(5, input.count) : 4;
-  const cacheKey = restaurantCacheKey(destination, input.cityOrArea);
+  const cacheKey = restaurantCacheKey(destination, input.cityOrArea, {
+    limit: count,
+  });
 
   if (!input.forceRefresh && granularity !== "landmark") {
     const hit = await readAtomsCache(cacheKey, "restaurant");
@@ -1884,10 +1902,21 @@ export async function generateRestaurantAtoms(
     }
     const calibrated = await safeCalibrate(normalised, { maxLookups: 1 });
     const restaurants = calibrated.atoms;
-    await safeWriteCache(cacheKey, "restaurant", restaurants, {
-      destination,
-      city: input.cityOrArea,
-    });
+    await safeWriteCache(
+      cacheKey,
+      "restaurant",
+      restaurants,
+      {
+        destination,
+        city: input.cityOrArea,
+      },
+      {
+        byok: Boolean(
+          resolveAiConfigRuntime()?.apiKey?.trim() ||
+            readHeaderRuntimeConfig()?.apiKey?.trim(),
+        ),
+      },
+    );
     return {
       source: "ai",
       cached: false,

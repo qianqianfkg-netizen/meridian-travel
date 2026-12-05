@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { resolveAiConfig } from "@/lib/server/ai-config";
-import { chatJson, LlmNotConfiguredError } from "@/lib/server/llm";
+import { chatJson, LlmNotConfiguredError, createAiDeadline } from "@/lib/server/llm";
 import {
   readBriefingCache,
   writeBriefingCache,
@@ -60,9 +60,11 @@ function foodsUserPrompt(countryName: string) {
  */
 export async function generateBriefingFoods(
   countryName: string,
+  options: { byok?: boolean } = {},
 ): Promise<{ foods: SignatureFood[]; patchedCache: boolean }> {
   const config = await resolveAiConfig();
   if (!config.apiKey) throw new LlmNotConfiguredError();
+  const deadline = createAiDeadline(20_000);
 
   const draft = await chatJson({
     system: FOODS_SYSTEM,
@@ -72,6 +74,7 @@ export async function generateBriefingFoods(
     maxTokens: 900,
     temperature: 0.6,
     timeoutMs: 20_000,
+    deadline,
     repairAttempts: 1,
     lenient: (value) => {
       const foods = normaliseFoods(value);
@@ -87,7 +90,7 @@ export async function generateBriefingFoods(
   let patchedCache = false;
   try {
     const hit = await readBriefingCache(countryName);
-    if (hit) {
+    if (hit && !options.byok) {
       const updated = CountryBriefingSchema.parse({
         ...hit.briefing,
         signatureFoods: foods,

@@ -3,6 +3,7 @@ import { ZodError } from "zod";
 import { AiConfigError } from "@/lib/server/ai-config";
 import {
   aiErrorMessage,
+  LlmDeadlineExceededError,
   LlmNotConfiguredError,
   LlmParseError,
   LlmRequestError,
@@ -29,6 +30,9 @@ function classify(error: unknown): {
   }
   if (error instanceof AiConfigError) {
     return { status: error.status, stage: "Config", code: error.code };
+  }
+  if (error instanceof LlmDeadlineExceededError) {
+    return { status: 504, stage: "Timeout", code: error.code };
   }
   if (error instanceof LlmNotConfiguredError) {
     return { status: 503, stage: "Config", code: error.code };

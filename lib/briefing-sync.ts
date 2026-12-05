@@ -1,6 +1,7 @@
 "use client";
 
 import { CountryBriefingResponseSchema } from "@/types/ai";
+import { normaliseCountryKey } from "@/lib/briefings";
 import { useTripStore } from "@/store/useTripStore";
 
 /**
@@ -15,7 +16,7 @@ import { useTripStore } from "@/store/useTripStore";
 const inFlight = new Set<string>();
 
 function keyOf(value: string) {
-  return value.trim().toLowerCase();
+  return normaliseCountryKey(value);
 }
 
 function findExisting(name: string) {

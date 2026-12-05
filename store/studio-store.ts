@@ -163,7 +163,12 @@ type StudioState = {
       >
     >,
   ) => void;
-  updateTripDates: (startDate: string, endDate: string) => boolean;
+  updateTripDates: (
+    startDate: string,
+    endDate: string,
+    options?: { confirmed?: boolean },
+  ) => boolean | { blocked: true; affectedItems: number; affectedNotes: number };
+  undoTripDates: (snapshot: Trip) => void;
   setCover: (cover: Trip["cover"]) => void;
   addEntity: (entityId: string, dayIndex?: number) => void;
   addEntities: (entities: GeoEntity[]) => number;
@@ -269,12 +274,21 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       editRevision: get().editRevision + 1,
     })),
 
-  updateTripDates: (startDate, endDate) => {
+  updateTripDates: (startDate, endDate, options) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) return false;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(endDate)) return false;
     if (startDate > endDate) return false;
     const state = get();
     const count = Math.max(1, countDays(startDate, endDate));
+    const affectedItems = state.trip.items.filter(
+      (item) => item.dayIndex >= count,
+    ).length;
+    const affectedNotes = state.trip.days
+      .slice(count)
+      .filter((day) => day.note?.trim()).length;
+    if (!options?.confirmed && (affectedItems > 0 || affectedNotes > 0)) {
+      return { blocked: true, affectedItems, affectedNotes };
+    }
     const days = Array.from({ length: count }, (_, index) => {
       const previous = state.trip.days[index];
       return {
@@ -315,6 +329,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     });
     return true;
   },
+
+  undoTripDates: (snapshot) =>
+    set((state) => ({
+      trip: snapshot,
+      selectedDay: clamp(state.selectedDay, 0, snapshot.days.length - 1),
+      dayLegs: {},
+      dayRoutes: {},
+      dirty: true,
+      editRevision: state.editRevision + 1,
+    })),
 
   setCover: (cover) =>
     set((state) => ({
@@ -474,7 +498,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         durationMin,
         sortOrder: (working.length + 1) * 10,
       };
-      working.push(item);
+      const inserted = insertByTime(working, item);
+      working.splice(0, working.length, ...inserted);
       dayEntityIds.add(target.id);
       importedEntityIds.push(target.id);
       itemsAdded += 1;
@@ -493,7 +518,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       },
       selectedDay: day,
       activeEntityId: importedEntityIds.at(0) ?? state.activeEntityId,
-      activeItemId: working.at(-1)?.id ?? state.activeItemId,
+      activeItemId: sortItems(working).at(-1)?.id ?? state.activeItemId,
       dirty: true,
       editRevision: get().editRevision + 1,
     });

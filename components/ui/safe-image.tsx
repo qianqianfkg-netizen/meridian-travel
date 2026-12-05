@@ -44,6 +44,8 @@ export function SafeImage({
 
   const [attempt, setAttempt] = React.useState(0);
   const [failed, setFailed] = React.useState(false);
+  const [visible, setVisible] = React.useState(loading === "eager");
+  const containerRef = React.useRef<HTMLSpanElement>(null);
   const loadedRef = React.useRef(false);
   const candidatesRef = React.useRef(candidates);
   candidatesRef.current = candidates;
@@ -66,18 +68,40 @@ export function SafeImage({
     });
   }, []);
 
-  // Hanging CDNs never fire onError; advance the ladder after 5s.
+  React.useEffect(() => {
+    if (loading === "eager") return;
+    const element = containerRef.current;
+    if (!element || visible) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "120px" },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [loading, visible]);
+
+  // Hanging CDNs never fire onError; advance the ladder after 2.5s once visible.
   React.useEffect(() => {
     loadedRef.current = false;
-    if (!current) return;
+    if (!current || !visible) return;
     const timer = window.setTimeout(() => {
       if (!loadedRef.current) advance();
     }, 2500);
     return () => window.clearTimeout(timer);
-  }, [current, advance]);
+  }, [current, advance, visible]);
 
   return (
     <span
+      ref={containerRef}
       className={cn(
         "relative block overflow-hidden bg-muted",
         containerClassName,
@@ -100,7 +124,7 @@ export function SafeImage({
           data-safe-image-attempt={attempt}
           data-safe-image-total={candidates.length}
           alt={alt}
-          loading={loading}
+          loading={visible ? loading : "lazy"}
           decoding="async"
           onLoad={() => {
             loadedRef.current = true;

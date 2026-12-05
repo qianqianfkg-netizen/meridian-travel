@@ -41,6 +41,7 @@ import {
 } from "@/lib/briefings";
 import { bindTripStore, useTripStore } from "@/store/useTripStore";
 import { syncDossierCountries } from "@/lib/briefing-sync";
+import { normaliseCountryKey } from "@/lib/briefings";
 import { cn } from "@/lib/utils";
 
 type GenerationMeta = {
@@ -114,6 +115,7 @@ export function BriefingClient({ initialCode }: { initialCode?: string }) {
   const hydrated = useTripStore((state) => state.hydrated);
   const setActiveBriefing = useTripStore((state) => state.setActiveBriefing);
   const addBriefing = useTripStore((state) => state.addBriefing);
+  const patchBriefing = useTripStore((state) => state.patchBriefing);
   const removeBriefing = useTripStore((state) => state.removeBriefing);
   const ensureDossierCountry = useTripStore(
     (state) => state.ensureDossierCountry,
@@ -193,13 +195,13 @@ export function BriefingClient({ initialCode }: { initialCode?: string }) {
 
   // Keep the URL shareable without adding history entries.
   React.useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || !hydrated) return;
     const url = new URL(window.location.href);
     if (url.searchParams.get("c") !== active.countryCode) {
       url.searchParams.set("c", active.countryCode);
       window.history.replaceState({}, "", url);
     }
-  }, [active.countryCode]);
+  }, [active.countryCode, hydrated]);
 
   function changeCountry(briefing: CountryBriefing) {
     setActiveBriefing(briefing.id);
@@ -385,6 +387,7 @@ export function BriefingClient({ initialCode }: { initialCode?: string }) {
   /** Re-generate only the food gallery (keeps the rest of the dossier). */
   async function refreshFoods() {
     if (foodsRefreshing) return;
+    const targetId = active.id;
     setFoodsRefreshing(true);
     try {
       const response = await fetch("/api/briefing/foods", {
@@ -430,14 +433,13 @@ export function BriefingClient({ initialCode }: { initialCode?: string }) {
       if (foods.length < 3) {
         throw new Error("模型没有返回足够的美食条目，请稍后重试");
       }
-      addBriefing(
-        {
-          ...active,
-          signatureFoods: foods,
-          updatedAt: new Date().toISOString(),
-        },
-        { activate: false },
-      );
+      const updated = patchBriefing(targetId, {
+        signatureFoods: foods,
+        updatedAt: new Date().toISOString(),
+      });
+      if (!updated) {
+        throw new Error("目标国志已不存在，未写入美食结果");
+      }
       toast.success("美食图鉴已重新生成", {
         description: `「${active.countryName}」· ${foods.length} 道`,
       });
@@ -467,7 +469,7 @@ export function BriefingClient({ initialCode }: { initialCode?: string }) {
   }
 
   function normaliseCountry(value: string) {
-    return value.trim().toLowerCase();
+    return normaliseCountryKey(value);
   }
 
   function briefingForCountry(countryName: string) {
@@ -689,7 +691,10 @@ export function BriefingClient({ initialCode }: { initialCode?: string }) {
               {(activeMeta.elapsedMs / 1000).toFixed(1)}s
             </span>
           ) : null}
-          {activeMeta.research?.slice(0, 3).map((hit) => (
+          {activeMeta.research
+            ?.filter((hit) => /^https?:\/\//i.test(hit.url ?? ""))
+            .slice(0, 3)
+            .map((hit) => (
             <a
               key={hit.url}
               href={hit.url}
@@ -711,6 +716,7 @@ export function BriefingClient({ initialCode }: { initialCode?: string }) {
             ref={heroImageRef}
             key={cover}
             data-testid="hero-image"
+            data-country={active.countryCode}
             src={cover}
             alt={`${active.countryName} · ${active.nameEn ?? active.countryCode}`}
             onError={() =>

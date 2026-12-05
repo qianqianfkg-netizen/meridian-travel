@@ -24,11 +24,27 @@
 
 const { chromium } = require("playwright-core");
 const { createE2eSandbox, cleanupE2eSandbox } = require("./e2e-sandbox");
+const path = require("node:path");
 
-const SANDBOX = createE2eSandbox("atoms");
+const SANDBOX = (() => {
+  if (process.env.MERIDIAN_DATA_DIR) {
+    return {
+      dir: path.dirname(process.env.MERIDIAN_DATA_DIR),
+      dataDir: process.env.MERIDIAN_DATA_DIR,
+      env: process.env,
+    };
+  }
+  if (process.env.MERIDIAN_E2E_SANDBOX) {
+    return {
+      dir: process.env.MERIDIAN_E2E_SANDBOX,
+      dataDir: path.join(process.env.MERIDIAN_E2E_SANDBOX, ".data"),
+      env: process.env,
+    };
+  }
+  return createE2eSandbox("atoms");
+})();
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const path = require("node:path");
 
 const BASE = process.env.BASE_URL ?? "http://127.0.0.1:3000";
 const CHROME =
@@ -1086,11 +1102,15 @@ async function main() {
       (failed.length ? ` · ${failed.length} failed` : " · all green"),
   );
   if (failed.length) process.exitCode = 1;
-  cleanupE2eSandbox(SANDBOX.dir);
+  if (!process.env.MERIDIAN_DATA_DIR && !process.env.MERIDIAN_E2E_SANDBOX) {
+    cleanupE2eSandbox(SANDBOX.dir);
+  }
 }
 
 main().catch((error) => {
   console.error(error);
-  cleanupE2eSandbox(SANDBOX.dir);
+  if (!process.env.MERIDIAN_DATA_DIR && !process.env.MERIDIAN_E2E_SANDBOX) {
+    cleanupE2eSandbox(SANDBOX.dir);
+  }
   process.exitCode = 1;
 });

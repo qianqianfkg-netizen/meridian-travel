@@ -5,7 +5,9 @@ import {
 import type { AiResearchHit, CountryBriefingResponse } from "@/types/ai";
 import { resolveAiConfig } from "@/lib/server/ai-config";
 import {
+  aiErrorMessage,
   chatJson,
+  createAiDeadline,
   researchToContext,
   searchWeb,
 } from "@/lib/server/llm";
@@ -47,10 +49,27 @@ export class ArchiveMissError extends Error {
   }
 }
 
+const SAFE_IMAGE = "/art/globe-cover.svg";
+
 function sanitiseResearch(hits: AiResearchHit[]) {
-  return hits.slice(0, 5).map((hit) => ({
-    ...hit,
-    content: hit.content.slice(0, 600),
+  return hits
+    .filter((hit) => /^https?:\/\//i.test(hit.url ?? ""))
+    .slice(0, 5)
+    .map((hit) => ({
+      ...hit,
+      content: hit.content.slice(0, 600),
+    }));
+}
+
+function sanitiseHighlightImages(
+  highlights: CountryBriefing["iconicHighlights"] | undefined,
+): CountryBriefing["iconicHighlights"] {
+  return (highlights ?? []).map((highlight) => ({
+    ...highlight,
+    imageUrl:
+      highlight.imageUrl && isUsableImageUrl(highlight.imageUrl)
+        ? highlight.imageUrl
+        : undefined,
   }));
 }
 
@@ -113,9 +132,11 @@ function withTimeout<T>(
 export async function generateCountryBriefing(
   countryName: string,
   forceRefresh = false,
+  options: { deadline?: ReturnType<typeof createAiDeadline>; byok?: boolean } = {},
 ): Promise<CountryBriefingResponse> {
   const query = countryName.trim();
   const started = Date.now();
+  const deadline = options.deadline;
 
   if (!forceRefresh) {
     const hit = await readBriefingCache(query);
@@ -140,7 +161,7 @@ export async function generateCountryBriefing(
     // 1) Research (bounded to 3.5s by searchWeb's AbortSignal) and FX run
     //    concurrently; both are strictly best-effort.
     const [research, fxTable] = await Promise.all([
-      searchWeb(`${query} 最新 政治 经济 汇率 签证 社会 2026`, 5).catch(
+      searchWeb(`${query} 最新 政治 经济 汇率 签证 社会 2026`, 5, deadline).catch(
         (error) => {
           console.warn("[briefing] research failed, continuing offline", error);
           return [];
@@ -202,9 +223,10 @@ export async function generateCountryBriefing(
       Promise.resolve(calibrateRate(fxTable, draft.currencyCode)),
     ]);
     const resolvedHero =
-      image && isUsableImageUrl(image.url) ? image.url : "";
+      image && isUsableImageUrl(image.url) ? image.url : SAFE_IMAGE;
     const calibratedRate = calibration?.rateToCny ?? draft.exchangeRateToCNY;
-    const highlights = await withTimeout(
+    const highlightBudget = deadline?.remainingMs(2_500) ?? 2_500;
+  const highlights = await withTimeout(
       Promise.all(
         draft.iconicHighlights.map(async (highlight) => {
           const found = await resolveCountryImage(
@@ -222,15 +244,15 @@ export async function generateCountryBriefing(
         }),
       ).catch((error) => {
         console.warn("[briefing] highlight image lookup failed", error);
-        return draft.iconicHighlights;
+        return sanitiseHighlightImages(draft.iconicHighlights);
       }),
-      2_500,
-      draft.iconicHighlights,
+      highlightBudget,
+      sanitiseHighlightImages(draft.iconicHighlights),
     );
     // If the hero search was rate-limited but a highlight photo resolved,
     // use that real country image instead of dropping to generic art.
     const imageUrl =
-      resolvedHero || highlights.find((highlight) => highlight.imageUrl)?.imageUrl || "";
+      highlights?.find((highlight) => highlight.imageUrl)?.imageUrl || resolvedHero;
     const now = new Date().toISOString();
     const briefingId = `ai-${draft.countryCode.toLowerCase()}-${Date.now().toString(36)}`;
     let briefing: CountryBriefing;
@@ -275,7 +297,7 @@ export async function generateCountryBriefing(
     );
 
     try {
-      await writeBriefingCache(briefing);
+      if (!options.byok && !degraded) await writeBriefingCache(briefing);
     } catch (cacheError) {
       // A read-only filesystem (serverless) must not throw away a valid
       // generation just because the local cache could not be written.
@@ -315,9 +337,7 @@ export async function generateCountryBriefing(
       source: "archive",
       cached: false,
       briefing: archived,
-      notice: `AI 生成暂时失败，已回退内置档案：${
-        error instanceof Error ? error.message : "未知错误"
-      }`,
+      notice: `AI 生成暂时失败，已回退内置档案：${aiErrorMessage(error).message}`,
       elapsedMs: Date.now() - started,
     };
   }

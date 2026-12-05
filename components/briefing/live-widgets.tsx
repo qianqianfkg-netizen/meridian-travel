@@ -180,7 +180,7 @@ export function DualClock({ briefing }: { briefing: CountryBriefing }) {
 /* ------------------------------------------------------------------ */
 
 function sanitizeAmount(value: string) {
-  const cleaned = value.replace(/[^\d.]/g, "");
+  const cleaned = value.replace(/[,\s]/g, "").replace(/[^\d.]/g, "");
   const [head, ...rest] = cleaned.split(".");
   if (!rest.length) return head ?? "";
   return `${head}.${rest.join("").slice(0, 4)}`;
@@ -200,20 +200,29 @@ export function FxConverter({ briefing }: { briefing: CountryBriefing }) {
   const [loading, setLoading] = React.useState(true);
   const [cny, setCny] = React.useState("1000");
   const [local, setLocal] = React.useState(() =>
-    formatAmount(1000 * fallbackRate, currencyDigits(briefing.currencyCode)),
+    (1000 * fallbackRate).toFixed(currencyDigits(briefing.currencyCode)),
   );
   const lastEdited = React.useRef<"cny" | "local">("cny");
 
+  const fxRequestRef = React.useRef(0);
+
   const load = React.useCallback(async () => {
+    const requestId = ++fxRequestRef.current;
     setLoading(true);
     try {
       const response = await fetch("/api/fx", { cache: "no-store" });
       if (!response.ok) throw new Error("汇率获取失败");
-      setFx((await response.json()) as FxSnapshot);
-    } catch {
-      setFx(null);
+      const snapshot = (await response.json()) as FxSnapshot;
+      if (requestId === fxRequestRef.current) setFx(snapshot);
+    } catch (error) {
+      if (
+        requestId === fxRequestRef.current &&
+        !(error instanceof DOMException && error.name === "AbortError")
+      ) {
+        setFx(null);
+      }
     } finally {
-      setLoading(false);
+      if (requestId === fxRequestRef.current) setLoading(false);
     }
   }, []);
 
@@ -233,12 +242,12 @@ export function FxConverter({ briefing }: { briefing: CountryBriefing }) {
     if (lastEdited.current === "cny") {
       const value = Number(cny);
       if (Number.isFinite(value) && value > 0) {
-        setLocal(formatAmount(value * cnyToLocal, digits));
+        setLocal((value * cnyToLocal).toFixed(digits));
       }
     } else {
       const value = Number(local);
       if (Number.isFinite(value) && value > 0) {
-        setCny(formatAmount(value * localToCny, 2));
+        setCny((value * localToCny).toFixed(2));
       }
     }
     // Only react to a rate/country change; user input is handled below.
@@ -253,7 +262,7 @@ export function FxConverter({ briefing }: { briefing: CountryBriefing }) {
     setLocal(
       next === "" || !Number.isFinite(value)
         ? ""
-        : formatAmount(value * cnyToLocal, digits),
+        : (value * cnyToLocal).toFixed(digits),
     );
   }
 
@@ -265,7 +274,7 @@ export function FxConverter({ briefing }: { briefing: CountryBriefing }) {
     setCny(
       next === "" || !Number.isFinite(value)
         ? ""
-        : formatAmount(value * localToCny, 2),
+        : (value * localToCny).toFixed(2),
     );
   }
 
