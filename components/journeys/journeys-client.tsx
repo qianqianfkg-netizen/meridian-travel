@@ -55,6 +55,8 @@ import { CoverImagePickerModal } from "@/components/journeys/cover-image-picker-
 
 type JourneyFilter = "all" | "planning" | "completed";
 
+const PASSIVE_REFRESH_MS = 30_000;
+
 const statusMeta: Record<
   Trip["status"],
   { label: string; variant: "outline" | "moss" | "clay" | "secondary" }
@@ -136,7 +138,7 @@ function JourneyCard({
           fallback={coverFallback[trip.countryCode ?? "JP"]}
           alt={trip.title}
           width={1000}
-          loading="eager"
+          loading={index < 3 ? "eager" : "lazy"}
           containerClassName="absolute inset-0"
           className="transition-transform duration-[900ms] ease-out group-hover:scale-[1.035]"
         />
@@ -512,7 +514,15 @@ export function JourneysClient({
     setTrips(mergeTripsWithTombstones(remoteRef.current, readLocalTrips()));
   }, []);
 
+  // Guards for the passive refresh triggers (focus / storage / visibility):
+  // they fire in bursts, and SSR already shipped the first paint.
+  const lastFetchRef = React.useRef(0);
+  const inFlightRef = React.useRef(false);
+
   const refreshTrips = React.useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    lastFetchRef.current = Date.now();
     try {
       const response = await fetch("/api/trips", { cache: "no-store" });
       if (response.ok) {
@@ -522,22 +532,33 @@ export function JourneysClient({
     } catch {
       /* server unavailable: the browser mirror still renders */
     } finally {
+      inFlightRef.current = false;
       applyLocalMerge();
     }
   }, [applyLocalMerge]);
 
-  // Never let a failed/empty server list hide trips saved in this browser.
+  // Passive triggers reuse the SSR payload unless it has gone stale.
+  const maybeRefreshTrips = React.useCallback(() => {
+    if (Date.now() - lastFetchRef.current < PASSIVE_REFRESH_MS) return;
+    void refreshTrips();
+  }, [refreshTrips]);
+
+  // Hydration must not immediately re-download the list the server just sent.
   React.useEffect(() => {
     remoteRef.current = initialTrips;
     setTrips(mergeTripsWithTombstones(initialTrips, readLocalTrips()));
-    void refreshTrips();
-  }, [initialTrips, refreshTrips]);
+    lastFetchRef.current = Date.now();
+  }, [initialTrips]);
 
   // Real-time refresh: Studio save, other tabs, and window re-focus.
   React.useEffect(() => {
-    const onUpdate = () => {
+    const onLocalUpdate = () => {
       applyLocalMerge();
       void refreshTrips();
+    };
+    const onPassiveUpdate = () => {
+      applyLocalMerge();
+      maybeRefreshTrips();
     };
     const onStorage = (event: StorageEvent) => {
       if (
@@ -545,23 +566,23 @@ export function JourneysClient({
         event.key === LOCAL_TRIPS_KEY ||
         event.key === LEGACY_STUDIO_TRIP_KEY
       ) {
-        onUpdate();
+        onPassiveUpdate();
       }
     };
     const onVisibility = () => {
-      if (document.visibilityState === "visible") onUpdate();
+      if (document.visibilityState === "visible") onPassiveUpdate();
     };
-    window.addEventListener(TRIPS_UPDATED_EVENT, onUpdate);
-    window.addEventListener("focus", onUpdate);
+    window.addEventListener(TRIPS_UPDATED_EVENT, onLocalUpdate);
+    window.addEventListener("focus", onPassiveUpdate);
     window.addEventListener("storage", onStorage);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
-      window.removeEventListener(TRIPS_UPDATED_EVENT, onUpdate);
-      window.removeEventListener("focus", onUpdate);
+      window.removeEventListener(TRIPS_UPDATED_EVENT, onLocalUpdate);
+      window.removeEventListener("focus", onPassiveUpdate);
       window.removeEventListener("storage", onStorage);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [applyLocalMerge, refreshTrips]);
+  }, [applyLocalMerge, refreshTrips, maybeRefreshTrips]);
 
   // Shareable read-only link: /journeys?preview=<trip id>
   React.useEffect(() => {

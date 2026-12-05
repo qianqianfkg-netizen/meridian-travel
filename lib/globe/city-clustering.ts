@@ -24,10 +24,6 @@ export function setPlaceLanguage(language: PlaceLanguage): void {
   placeLanguage = language;
 }
 
-export function getPlaceLanguage(): PlaceLanguage {
-  return placeLanguage;
-}
-
 type CacheEntry = { place: ResolvedPlace | null; expiresAt?: number };
 const memoryCache = new Map<string, CacheEntry>();
 const NO_RESULT_TTL_MS = 10 * 60_000;
@@ -537,6 +533,9 @@ export function planPendingPlacement(
     .sort((a, b) => timeOf(a) - timeOf(b));
   const placed: PendingPlacement[] = [];
   const remaining: Array<{ record: PendingLike; time: number }> = [];
+  // Anchors are sorted by time, so the neighbours of a pending record are the
+  // two around its insertion point — binary search instead of rescanning.
+  const anchorTimes = anchors.map((anchor) => timeOf(anchor));
 
   for (const record of pending) {
     const time = pendingTime(record);
@@ -544,16 +543,16 @@ export function planPendingPlacement(
       remaining.push({ record, time: Number.POSITIVE_INFINITY });
       continue;
     }
-    let prev: PhotoRecord | undefined;
-    let next: PhotoRecord | undefined;
-    for (const anchor of anchors) {
-      const anchorTime = timeOf(anchor);
-      if (anchorTime <= time) prev = anchor;
-      else if (!next) {
-        next = anchor;
-        break;
-      }
+    // First index whose time is strictly greater than `time`.
+    let low = 0;
+    let high = anchorTimes.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (anchorTimes[mid]! <= time) low = mid + 1;
+      else high = mid;
     }
+    const prev = low > 0 ? anchors[low - 1] : undefined;
+    const next = low < anchors.length ? anchors[low] : undefined;
     const prevPlace = prev ? photoPlace(prev) : null;
     const nextPlace = next ? photoPlace(next) : null;
 
@@ -705,38 +704,55 @@ export async function buildAlbumBuckets(
     countryCode?: string;
     source: ResolvedPlace["source"];
     photos: PhotoRecord[];
+    /** Insertion index, used to reproduce the original first-match-wins scan. */
+    at: number;
   };
   const groups: CityGroup[] = [];
+  // The reference behaviour scans every group in insertion order and takes the
+  // first hit, checking the exact city key before the distance gate. Two indexes
+  // reproduce that in O(1)/O(log-less) without the O(n²) scan:
+  //   - `firstByKey`: earliest group per normalised city key, of either kind —
+  //     a named place and a coordinate fallback can legitimately share a key.
+  //   - `proximable`: groups a coordinate-only place may merge into by distance,
+  //     in insertion order.
+  const firstByKey = new Map<string, CityGroup>();
+  const proximable: CityGroup[] = [];
   for (const photo of patched) {
     const place =
       places.get(photo.id) ??
       photoPlace(photo) ??
       coordinatePlace(photo.lat, photo.lng);
     const named = namedCandidate(place);
-    let group = groups.find((candidate) => {
-      const sameKey = cityKeyOf(candidate) === cityKeyOf(place);
-      if (named) return sameKey;
-      if (sameKey) return true;
-      if (
-        !place.city ||
-        (namedCandidate(candidate) && !coordinateLabel(candidate.city))
-      ) {
-        return false;
-      }
-      const candidateAnchor = candidate.photos[0]!;
-      return haversineKm(candidateAnchor, photo) <= CITY_MERGE_KM;
-    });
-    if (!group) {
-      group = {
-        city: place.city,
-        country: place.country,
-        countryCode: place.countryCode,
-        source: place.source,
-        photos: [],
-      };
-      groups.push(group);
+    const key = cityKeyOf(place);
+    const byKey = firstByKey.get(key);
+    const byDistance =
+      named || !place.city
+        ? undefined
+        : proximable.find((candidate) => {
+            const anchor = candidate.photos[0]!;
+            return haversineKm(anchor, photo) <= CITY_MERGE_KM;
+          });
+    const group =
+      byKey && byDistance
+        ? byKey.at <= byDistance.at
+          ? byKey
+          : byDistance
+        : byKey ?? byDistance;
+    if (group) {
+      group.photos.push(photo);
+      continue;
     }
-    group.photos.push(photo);
+    const created: CityGroup = {
+      city: place.city,
+      country: place.country,
+      countryCode: place.countryCode,
+      source: place.source,
+      photos: [photo],
+      at: groups.length,
+    };
+    groups.push(created);
+    if (!firstByKey.has(key)) firstByKey.set(key, created);
+    if (!(named && !coordinateLabel(place.city))) proximable.push(created);
   }
 
   const buckets: AlbumBucket[] = groups.map((group) => {

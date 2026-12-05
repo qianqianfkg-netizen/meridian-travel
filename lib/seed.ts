@@ -1309,15 +1309,3 @@ export function seedTrips(): Trip[] {
   return [makeKyotoTrip(), makeIcelandTrip(), makeParisTrip()];
 }
 
-export const seedTripSummaries = seedTrips().map((trip) => ({
-  id: trip.id,
-  title: trip.title,
-  destination: trip.destination,
-  country: trip.country,
-  startDate: trip.startDate,
-  endDate: trip.endDate,
-  status: trip.status,
-  cover: trip.cover,
-  days: trip.days.length,
-  stops: trip.items.length,
-}));

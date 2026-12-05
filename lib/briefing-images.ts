@@ -22,7 +22,3 @@ export function curatedCountryImage(code: string): string | undefined {
   return CURATED_COUNTRY_IMAGES[code.toUpperCase()];
 }
 
-export function isWikimediaImage(url?: string) {
-  if (!url) return false;
-  return /(^|\.)wikimedia\.org\//i.test(url);
-}

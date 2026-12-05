@@ -17,16 +17,28 @@
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
-const {
-  createE2eSandbox,
-  cleanupE2eSandbox,
-} = require("./e2e-sandbox");
 
 const BASE = process.env.BASE_URL ?? "http://127.0.0.1:3000";
 const ROOT = path.resolve(__dirname, "..");
 const SEED_FILE = path.join(__dirname, "fixtures", "trips.seed.json");
-const SANDBOX = createE2eSandbox("all");
-const TRIPS_FILE = path.join(SANDBOX.dataDir, "trips.json");
+/**
+ * The production server owns the data directory; the runner must seed exactly
+ * that one. Deriving it from the caller's env (instead of minting a fresh temp
+ * dir here) is what makes the seed and the server agree.
+ */
+const SANDBOX_DIR = process.env.MERIDIAN_E2E_SANDBOX
+  ? path.resolve(process.env.MERIDIAN_E2E_SANDBOX)
+  : process.env.MERIDIAN_DATA_DIR
+    ? path.dirname(path.resolve(process.env.MERIDIAN_DATA_DIR))
+    : null;
+const SANDBOX = SANDBOX_DIR
+  ? {
+      dir: SANDBOX_DIR,
+      dataDir: path.join(SANDBOX_DIR, ".data"),
+      env: process.env,
+    }
+  : null;
+const TRIPS_FILE = SANDBOX ? path.join(SANDBOX.dataDir, "trips.json") : "";
 
 const SUITES = [
   { file: "e2e.js", label: "基线回归", timeout: 10 * 60_000 },
@@ -89,16 +101,11 @@ function restoreSeed(stage) {
 }
 
 async function main() {
-  if (!process.env.MERIDIAN_DATA_DIR) {
+  if (!SANDBOX) {
     console.error(
-      "✗ MERIDIAN_DATA_DIR is required. Start the production server with an isolated data directory, e.g.:\n" +
-        "    MERIDIAN_DATA_DIR=/tmp/meridian-e2e-<id>/.data pnpm start",
-    );
-    process.exit(1);
-  }
-  if (path.resolve(process.env.MERIDIAN_DATA_DIR) !== path.resolve(SANDBOX.dataDir)) {
-    console.error(
-      `✗ MERIDIAN_DATA_DIR must equal the runner's sandbox: ${SANDBOX.dataDir}`,
+      "✗ MERIDIAN_DATA_DIR (or MERIDIAN_E2E_SANDBOX) is required. Start the production server with an isolated data directory and pass the same value here, e.g.:\n" +
+        "    MERIDIAN_DATA_DIR=/tmp/meridian-e2e-<id>/.data pnpm start\n" +
+        "    MERIDIAN_DATA_DIR=/tmp/meridian-e2e-<id>/.data pnpm e2e:all",
     );
     process.exit(1);
   }
@@ -181,11 +188,9 @@ async function main() {
   );
 
   if (passed !== summary.length) process.exitCode = 1;
-  cleanupE2eSandbox(SANDBOX.dir);
 }
 
 main().catch((error) => {
   console.error(error);
-  cleanupE2eSandbox(SANDBOX.dir);
   process.exit(1);
 });

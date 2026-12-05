@@ -32,14 +32,6 @@ export const AiConfigInputSchema = z.object({
 });
 export type AiConfigInput = z.infer<typeof AiConfigInputSchema>;
 
-export const AiTestResponseSchema = z.object({
-  ok: z.boolean(),
-  latencyMs: z.number().nonnegative(),
-  model: z.string(),
-  message: z.string(),
-});
-export type AiTestResponse = z.infer<typeof AiTestResponseSchema>;
-
 /* ------------------------------------------------------------------ */
 /* Web research                                                        */
 /* ------------------------------------------------------------------ */
@@ -106,24 +98,6 @@ export type BriefingResponse = z.infer<typeof BriefingResponseSchema>;
 /* Atom generation                                                     */
 /* ------------------------------------------------------------------ */
 
-export const AtomsRequestSchema = z.object({
-  destination: z.string().trim().min(2).max(80),
-  country: z.string().trim().max(80).optional(),
-  theme: z.string().trim().max(160).optional(),
-  notes: z.string().trim().max(6000).optional(),
-  count: z.number().int().min(1).max(6).default(4),
-});
-export type AtomsRequest = z.infer<typeof AtomsRequestSchema>;
-
-export const AtomsResponseSchema = z.object({
-  source: z.enum(["ai", "mock"]),
-  entities: z.array(GeoEntitySchema).min(1).max(8),
-  research: z.array(AiResearchHitSchema).optional(),
-  notice: z.string().optional(),
-  elapsedMs: z.number().optional(),
-});
-export type AtomsResponse = z.infer<typeof AtomsResponseSchema>;
-
 export const CompleteSingleRequestSchema = z.object({
   kind: z.enum(["attraction", "restaurant", "hotel"]),
   name: z.string().trim().min(2).max(120),
@@ -165,9 +139,3 @@ export const OcrTransportResponseSchema = z.object({
   elapsedMs: z.number().nonnegative(),
 });
 export type OcrTransportResponse = z.infer<typeof OcrTransportResponseSchema>;
-
-export const AiApiErrorSchema = z.object({
-  error: z.string(),
-  code: z.string().optional(),
-  details: z.unknown().optional(),
-});

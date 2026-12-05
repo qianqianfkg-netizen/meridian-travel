@@ -54,7 +54,7 @@ import { cn } from "@/lib/utils";
 import { dayNumber, shortDate, weekday } from "@/lib/date";
 import { Badge } from "@/components/ui/badge";
 import { SafeImage } from "@/components/ui/safe-image";
-import { categoryMeta } from "@/components/studio/library-panel";
+import { categoryMeta } from "@/lib/studio/category-meta";
 import { HotelSlot } from "@/components/studio/hotel-slot";
 
 const transportIcon = {

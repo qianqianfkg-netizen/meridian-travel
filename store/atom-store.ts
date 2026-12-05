@@ -194,7 +194,3 @@ export function selectRestaurants(state: AtomStoreState) {
   return state.atoms.filter((atom) => atom.kind === "restaurant");
 }
 
-export function selectWishlistAtoms(state: AtomStoreState) {
-  const ids = new Set(state.wishlist);
-  return state.atoms.filter((atom) => ids.has(atom.id));
-}

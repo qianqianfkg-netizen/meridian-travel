@@ -72,11 +72,15 @@ async function main() {
 
   /* ---------------- editorial typography & hero photo ---------------- */
   await page.evaluate(() => document.fonts.ready);
+  // The serif ships as unicode-range shards, and a shard only flips to "loaded"
+  // once a glyph from it is rendered — so probe with real CJK text instead of
+  // the default Latin probe string, which no shard on this page covers.
   record(
     "display serif font loaded (Noto Serif SC)",
-    await page.evaluate(() =>
-      document.fonts.check('700 40px "Noto Serif SC"'),
-    ),
+    await page.evaluate(async () => {
+      await document.fonts.load('700 40px "Noto Serif SC"', "日本");
+      return document.fonts.check('700 40px "Noto Serif SC"', "日本");
+    }),
   );
   const masthead = await page.locator("h1").first().evaluate((element) => {
     const style = getComputedStyle(element);

@@ -24,7 +24,7 @@ import { centerOf } from "@/lib/geo";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { SafeImage } from "@/components/ui/safe-image";
-import { categoryMeta } from "@/components/studio/library-panel";
+import { categoryMeta } from "@/lib/studio/category-meta";
 
 const StudioMap = dynamic(() => import("@/components/studio/studio-map"), {
   ssr: false,
@@ -454,6 +454,3 @@ export function DayMapPanel() {
     </section>
   );
 }
-
-/** Backwards-compatible alias for earlier imports. */
-export const MapPanel = DayMapPanel;

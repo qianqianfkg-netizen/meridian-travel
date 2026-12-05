@@ -28,8 +28,10 @@ import {
 import {
   albumStats,
   buildAlbumBuckets,
+  cityKeyOf,
   clearGeocodeMemoryCache,
   createClusterIndex,
+  photoPlace,
   planPendingPlacement,
   setPlaceLanguage,
   type PlaceLanguage,
@@ -40,23 +42,32 @@ import {
   DEMO_COUNTRY_COUNT,
   DEMO_DISTRICT_COUNT,
 } from "@/lib/globe/demo-photos";
-import {
-  filesFromDataTransfer,
-  generateDisplayPreviews,
-  isSupportedFile,
-  MAX_PREVIEWS_PER_ALBUM,
-  MAX_TOTAL_PREVIEWS,
-  pickDirectoryFiles,
-  scanPhotoFiles,
-  supportsDirectoryPicker,
-  yieldToMainThread,
-} from "@/lib/globe/photo-scanner";
+/**
+ * The scanner (and the EXIF parser behind it) is only needed once the user
+ * actually imports photos, so it stays out of the /globe first-load bundle.
+ * One module-level promise means the chunk is fetched at most once.
+ */
+type PhotoScannerModule = typeof import("@/lib/globe/photo-scanner");
+let photoScannerPromise: Promise<PhotoScannerModule> | null = null;
+function loadPhotoScanner(): Promise<PhotoScannerModule> {
+  photoScannerPromise ??= import("@/lib/globe/photo-scanner");
+  return photoScannerPromise;
+}
+
+type ExifModule = typeof import("@/lib/globe/exif");
+let exifPromise: Promise<ExifModule> | null = null;
+function loadExif(): Promise<ExifModule> {
+  exifPromise ??= import("@/lib/globe/exif");
+  return exifPromise;
+}
 import {
   countGlobeStoredKeys,
   deleteGlobeFootprint,
+  enforceDisplayBudget,
   getGlobePhotoBlobs,
+  getGlobePhotoThumb,
   loadGlobeFootprint,
-  putGlobePhoto,
+  putGlobePhotos,
   saveGlobeIndex,
 } from "@/lib/globe/globe-storage";
 import {
@@ -76,7 +87,6 @@ import {
   saveClockOffset,
   savePlaceLanguage,
 } from "@/lib/globe/prefs";
-import { extractPhotoMeta } from "@/lib/globe/exif";
 import { clearPlaceCache } from "@/lib/globe/place-cache";
 import { UnplacedClustersPanel } from "@/components/globe/unplaced-clusters-panel";
 import { formatDateShort } from "@/lib/globe/format";
@@ -115,6 +125,347 @@ const GlobeCanvas = dynamic(() => import("@/components/globe/globe-canvas"), {
 
 type ObjectUrls = Record<string, { thumb: string; display: string }>;
 type PendingUrls = Record<string, string>;
+
+/** Blobs pulled per IndexedDB round-trip when a lazy load runs. */
+const URL_BATCH_SIZE = 8;
+/**
+ * Thumbnails read at startup: one cover per city, capped so a 3000-photo
+ * footprint never drags every blob out of IndexedDB on first paint again.
+ */
+const MAX_STARTUP_COVERS = 64;
+/** A slot with only the 240px cover vs. one with the 1280px preview too. */
+const LEVEL_COVER = 1;
+const LEVEL_DISPLAY_BLOBS = 2;
+type LoadLevel = typeof LEVEL_COVER | typeof LEVEL_DISPLAY_BLOBS;
+
+/** Thumbnails a drawer opening prefetches; the rest load as the user pages. */
+const DRAWER_PREFETCH = 120;
+
+function yieldFrame(): Promise<void> {
+  if (typeof requestAnimationFrame !== "function") {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  return new Promise<void>((resolve) => {
+    requestAnimationFrame(() => resolve());
+  });
+}
+
+/**
+ * Sole owner of every Object URL this screen hands to an `<img>`.
+ *
+ * Two slot maps (`urls` for located photos, `pendingUrls` for GPS-less ones)
+ * share one ledger of live URL strings, so a URL is revoked exactly once — when
+ * its slot is released — and a pending URL promoted into an album keeps living
+ * under the located slot instead of being revoked from under the new owner.
+ */
+function usePhotoUrlOwner() {
+  const urlsRef = React.useRef<ObjectUrls>({});
+  const pendingRef = React.useRef<PendingUrls>({});
+  const liveRef = React.useRef<Set<string>>(new Set());
+  const chainsRef = React.useRef<Map<string, Promise<void>>>(new Map());
+  /** How much of a photo's blob set is already loaded: cover vs full. */
+  const levelRef = React.useRef<Map<string, LoadLevel>>(new Map());
+  const [urls, setUrls] = React.useState<ObjectUrls>({});
+  const [pendingUrls, setPendingUrls] = React.useState<PendingUrls>({});
+
+  const track = React.useCallback((url: string) => {
+    liveRef.current.add(url);
+    return url;
+  }, []);
+
+  const revoke = React.useCallback((url: string | undefined) => {
+    if (!url) return;
+    // Double-revoke guard: only strings still in the ledger are revoked, which
+    // also covers the thumb === display case.
+    if (!liveRef.current.delete(url)) return;
+    URL.revokeObjectURL(url);
+  }, []);
+
+  /** The only place this screen creates an Object URL. */
+  const create = React.useCallback(
+    (blob: Blob) => track(URL.createObjectURL(blob)),
+    [track],
+  );
+
+  /**
+   * Drops URLs that never became a slot, e.g. a failed import batch. Strings
+   * that a slot still points at (already adopted before the failure) survive.
+   */
+  const discard = React.useCallback(
+    (slots: Iterable<ObjectUrls[string] | undefined>) => {
+      const held = new Set<string>();
+      for (const slot of Object.values(urlsRef.current)) {
+        held.add(slot.thumb);
+        held.add(slot.display);
+      }
+      for (const url of Object.values(pendingRef.current)) held.add(url);
+      for (const slot of slots) {
+        if (!slot) continue;
+        if (!held.has(slot.thumb)) revoke(slot.thumb);
+        if (slot.display !== slot.thumb && !held.has(slot.display)) {
+          revoke(slot.display);
+        }
+      }
+    },
+    [revoke],
+  );
+
+  const releaseSlot = React.useCallback(
+    (slot: ObjectUrls[string] | undefined) => discard([slot]),
+    [discard],
+  );
+
+  /**
+   * Reads one photo's blobs at the requested level. Requests for the same id
+   * are chained, so a cover read that is still in flight completes first and
+   * the second caller finds the level already satisfied instead of creating a
+   * duplicate Object URL for the same blob.
+   */
+  const loadSlot = React.useCallback(
+    (id: string, level: LoadLevel) => {
+      const previous = chainsRef.current.get(id) ?? Promise.resolve();
+      const job: Promise<[string, ObjectUrls[string] | null]> = previous.then(
+        async (): Promise<[string, ObjectUrls[string] | null]> => {
+          if ((levelRef.current.get(id) ?? 0) >= level) return [id, null];
+          levelRef.current.set(id, level);
+          try {
+            let thumbBlob: Blob | undefined;
+            let displayBlob: Blob | undefined;
+            if (level >= LEVEL_DISPLAY_BLOBS) {
+              const blobs = await getGlobePhotoBlobs(id);
+              thumbBlob = blobs.thumb;
+              displayBlob = blobs.display;
+            } else {
+              thumbBlob = await getGlobePhotoThumb(id);
+            }
+            if (!thumbBlob) return [id, null];
+            const slot = urlsRef.current[id];
+            // Stored blobs never change, so an already-loaded URL is reused
+            // rather than re-created and revoke-churned.
+            const thumb = slot?.thumb ?? track(URL.createObjectURL(thumbBlob));
+            const display = displayBlob
+              ? (slot && slot.display !== slot.thumb
+                  ? slot.display
+                  : track(URL.createObjectURL(displayBlob)))
+              : (slot?.display ?? thumb);
+            return [id, { thumb, display }];
+          } catch {
+            return [id, null];
+          }
+        },
+        (): [string, null] => [id, null],
+      );
+      chainsRef.current.set(
+        id,
+        job.then(
+          () => undefined,
+          () => undefined,
+        ),
+      );
+      return job;
+    },
+    [track],
+  );
+
+  /** Loads whatever the ids still lack at `level`. Idempotent. */
+  const ensureFor = React.useCallback(
+    async (ids: string[], level: LoadLevel = LEVEL_DISPLAY_BLOBS) => {
+      const wanted: string[] = [];
+      const seen = new Set<string>();
+      for (const id of ids) {
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        if ((levelRef.current.get(id) ?? 0) >= level) continue;
+        wanted.push(id);
+      }
+      if (!wanted.length) return;
+      for (let start = 0; start < wanted.length; start += URL_BATCH_SIZE) {
+        const batch = wanted.slice(start, start + URL_BATCH_SIZE);
+        const loaded = await Promise.all(
+          batch.map((id) => loadSlot(id, level)),
+        );
+        let changed = false;
+        for (const [id, slot] of loaded) {
+          if (!slot) continue;
+          urlsRef.current[id] = slot;
+          changed = true;
+        }
+        if (changed) setUrls({ ...urlsRef.current });
+        await yieldFrame();
+      }
+    },
+    [loadSlot],
+  );
+
+  /** Startup read: one 240px cover per city, never a display blob. */
+  const ensureCovers = React.useCallback(
+    async (photos: PhotoRecord[]) => {
+      const ids = coverCandidateIds(photos);
+      if (!ids.length) return;
+      await ensureFor(ids, LEVEL_COVER);
+    },
+    [ensureFor],
+  );
+
+  const adopt = React.useCallback(
+    (next: ObjectUrls) => {
+      let changed = false;
+      for (const [id, slot] of Object.entries(next)) {
+        const previous = urlsRef.current[id];
+        if (
+          previous &&
+          previous.thumb === slot.thumb &&
+          previous.display === slot.display
+        ) {
+          continue;
+        }
+        if (previous) releaseSlot(previous);
+        track(slot.thumb);
+        if (slot.display !== slot.thumb) track(slot.display);
+        urlsRef.current[id] = slot;
+        levelRef.current.set(id, LEVEL_DISPLAY_BLOBS);
+        changed = true;
+      }
+      if (changed) setUrls({ ...urlsRef.current });
+    },
+    [releaseSlot, track],
+  );
+
+  const adoptPending = React.useCallback(
+    (items: PendingRecord[]) => {
+      const next: PendingUrls = {};
+      for (const item of items) {
+        const existing = pendingRef.current[item.fingerprint];
+        if (existing) {
+          next[item.fingerprint] = existing;
+          continue;
+        }
+        if (!item.thumb) continue;
+        next[item.fingerprint] = track(URL.createObjectURL(item.thumb));
+      }
+      for (const [fingerprint, url] of Object.entries(pendingRef.current)) {
+        if (!(fingerprint in next)) revoke(url);
+      }
+      pendingRef.current = next;
+      setPendingUrls(next);
+    },
+    [revoke, track],
+  );
+
+  /**
+   * Hands pending URLs over to their new located photos: the strings stay live
+   * and are re-registered under the located slot, so a promoted photo never
+   * shows a revoked blob and no string is ever revoked twice.
+   */
+  const transfer = React.useCallback(
+    (fingerprints: Iterable<string>) => {
+      const handed: Record<string, string> = {};
+      const next = { ...pendingRef.current };
+      for (const fingerprint of fingerprints) {
+        const url = next[fingerprint];
+        if (url === undefined) continue;
+        delete next[fingerprint];
+        handed[fingerprint] = url;
+      }
+      if (Object.keys(handed).length) {
+        pendingRef.current = next;
+        setPendingUrls(next);
+      }
+      return handed;
+    },
+    [],
+  );
+
+  const release = React.useCallback(
+    (ids: Set<string>) => {
+      if (!ids.size) return;
+      let changed = false;
+      for (const id of ids) {
+        const previous = urlsRef.current[id];
+        if (!previous) continue;
+        delete urlsRef.current[id];
+        levelRef.current.delete(id);
+        releaseSlot(previous);
+        changed = true;
+      }
+      if (changed) setUrls({ ...urlsRef.current });
+    },
+    [releaseSlot],
+  );
+
+  const releasePending = React.useCallback(
+    (ids: Set<string>) => {
+      if (!ids.size) return;
+      const next = { ...pendingRef.current };
+      let changed = false;
+      for (const id of ids) {
+        const url = next[id];
+        if (url === undefined) continue;
+        delete next[id];
+        revoke(url);
+        changed = true;
+      }
+      if (!changed) return;
+      pendingRef.current = next;
+      setPendingUrls(next);
+    },
+    [revoke],
+  );
+
+  const releaseAll = React.useCallback(() => {
+    for (const url of liveRef.current) URL.revokeObjectURL(url);
+    liveRef.current.clear();
+    chainsRef.current.clear();
+    levelRef.current.clear();
+    urlsRef.current = {};
+    pendingRef.current = {};
+    setUrls({});
+    setPendingUrls({});
+  }, []);
+
+  React.useEffect(() => () => releaseAll(), [releaseAll]);
+
+  return {
+    urls,
+    pendingUrls,
+    ensureFor,
+    ensureCovers,
+    create,
+    discard,
+    adopt,
+    adoptPending,
+    transfer,
+    release,
+    releasePending,
+    releaseAll,
+  };
+}
+
+function photoTime(photo: { takenAt?: string }): number {
+  const time = photo.takenAt ? Date.parse(photo.takenAt) : Number.NaN;
+  return Number.isNaN(time) ? Number.POSITIVE_INFINITY : time;
+}
+
+/**
+ * Cover candidates without clustering: the earliest photo of each city key
+ * (persisted labels only). Exact bucket membership is confirmed later by the
+ * clustering pass; this only decides which handful of thumbs to read first.
+ */
+function coverCandidateIds(photos: PhotoRecord[]): string[] {
+  const ordered = [...photos].sort((a, b) => photoTime(a) - photoTime(b));
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const photo of ordered) {
+    if (ids.length >= MAX_STARTUP_COVERS) break;
+    const place = photoPlace(photo);
+    if (!place) continue;
+    const key = cityKeyOf(place);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    ids.push(photo.id);
+  }
+  return ids;
+}
 
 function isManualPlacement(photo: PhotoRecord): boolean {
   return photo.placement === "manual" || photo.placement === "time-cluster";
@@ -183,54 +534,6 @@ declare global {
   }
 }
 
-function useObjectUrls() {
-  const urlsRef = React.useRef<ObjectUrls>({});
-  const [urls, setUrls] = React.useState<ObjectUrls>({});
-  const add = React.useCallback((next: ObjectUrls) => {
-    Object.entries(next).forEach(([id]) => {
-      const previous = urlsRef.current[id];
-      if (previous) {
-        URL.revokeObjectURL(previous.thumb);
-        URL.revokeObjectURL(previous.display);
-      }
-    });
-    urlsRef.current = { ...urlsRef.current, ...next };
-    setUrls(urlsRef.current);
-  }, []);
-  const remove = React.useCallback((ids: Set<string>) => {
-    if (!ids.size) return;
-    for (const id of ids) {
-      const previous = urlsRef.current[id];
-      if (!previous) continue;
-      URL.revokeObjectURL(previous.thumb);
-      if (previous.display !== previous.thumb) {
-        URL.revokeObjectURL(previous.display);
-      }
-      delete urlsRef.current[id];
-    }
-    setUrls({ ...urlsRef.current });
-  }, []);
-  const reset = React.useCallback(() => {
-    Object.values(urlsRef.current).forEach((entry) => {
-      URL.revokeObjectURL(entry.thumb);
-      if (entry.display !== entry.thumb) URL.revokeObjectURL(entry.display);
-    });
-    urlsRef.current = {};
-    setUrls({});
-  }, []);
-  React.useEffect(
-    () => () => {
-      Object.values(urlsRef.current).forEach((entry) => {
-        URL.revokeObjectURL(entry.thumb);
-        if (entry.display !== entry.thumb) URL.revokeObjectURL(entry.display);
-      });
-      urlsRef.current = {};
-    },
-    [],
-  );
-  return { urls, add, remove, reset };
-}
-
 function statusText(stats?: ScanStats | null) {
   if (!stats) return "";
   return `📸 已扫描 ${stats.scanned} 张 · 📍 成功定位 ${stats.located} 张 · ⚪ 忽略无定位 ${stats.ignored} 张`;
@@ -244,36 +547,22 @@ function derivedStats(photoCount: number): ScanStats {
   };
 }
 
-async function createUrlsForPhotos(
-  photos: PhotoRecord[],
-): Promise<ObjectUrls> {
-  const next: ObjectUrls = {};
-  const batchSize = 8;
-  for (let start = 0; start < photos.length; start += batchSize) {
-    const batch = photos.slice(start, start + batchSize);
-    await Promise.all(
-      batch.map(async (photo) => {
-        const blobs = await getGlobePhotoBlobs(photo.id);
-        if (!blobs.thumb) return;
-        next[photo.id] = {
-          thumb: URL.createObjectURL(blobs.thumb),
-          display: URL.createObjectURL(blobs.display ?? blobs.thumb),
-        };
-      }),
-    );
-    await yieldToMainThread();
-  }
-  return next;
-}
-
 export function GlobeClient() {
   const mapApi = React.useRef<GlobeMapHandle | null>(null);
   const {
     urls,
-    add: addUrls,
-    remove: removeUrls,
-    reset: resetUrls,
-  } = useObjectUrls();
+    pendingUrls,
+    ensureFor,
+    ensureCovers,
+    create,
+    discard,
+    adopt,
+    adoptPending,
+    transfer,
+    release,
+    releasePending,
+    releaseAll,
+  } = usePhotoUrlOwner();
   const [photos, setPhotos] = React.useState<PhotoRecord[]>(demoPhotos);
   const [isDemo, setIsDemo] = React.useState(true);
   const [albumReady, setAlbumReady] = React.useState(false);
@@ -302,9 +591,6 @@ export function GlobeClient() {
   const [dragOver, setDragOver] = React.useState(false);
   const [storage, setStorage] = React.useState<StorageCounts | null>(null);
   const [pending, setPending] = React.useState<PendingRecord[]>([]);
-  const [pendingUrls, setPendingUrls] = React.useState<PendingUrls>({});
-  const pendingUrlsRef = React.useRef<PendingUrls>({});
-  pendingUrlsRef.current = pendingUrls;
   const [placeLang, setPlaceLang] = React.useState<PlaceLanguage>("en");
   const [clockOffset, setClockOffset] = React.useState(0);
   const [unplacedClusters, setUnplacedClusters] = React.useState<
@@ -333,43 +619,6 @@ export function GlobeClient() {
     return counts;
   }, []);
 
-  const refreshPendingUrls = React.useCallback(
-    (items: PendingRecord[]) => {
-      Object.values(pendingUrlsRef.current).forEach((url) =>
-        URL.revokeObjectURL(url),
-      );
-      const next: PendingUrls = {};
-      for (const item of items) {
-        if (item.thumb) next[item.fingerprint] = URL.createObjectURL(item.thumb);
-      }
-      pendingUrlsRef.current = next;
-      setPendingUrls(next);
-    },
-    [],
-  );
-
-  const removePendingUrls = React.useCallback((ids: Set<string>) => {
-    if (!ids.size) return;
-    const next = { ...pendingUrlsRef.current };
-    for (const id of ids) {
-      const url = next[id];
-      if (url) URL.revokeObjectURL(url);
-      delete next[id];
-    }
-    pendingUrlsRef.current = next;
-    setPendingUrls(next);
-  }, []);
-
-  React.useEffect(
-    () => () => {
-      Object.values(pendingUrlsRef.current).forEach((url) =>
-        URL.revokeObjectURL(url),
-      );
-      pendingUrlsRef.current = {};
-    },
-    [],
-  );
-
   React.useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -386,12 +635,12 @@ export function GlobeClient() {
       const items = await loadPendingPhotos();
       if (cancelled || !items.length) return;
       setPending(items);
-      refreshPendingUrls(items);
+      adoptPending(items);
     })();
     return () => {
       cancelled = true;
     };
-  }, [refreshPendingUrls]);
+  }, [adoptPending]);
 
   const handleMapReady = React.useCallback((handle: GlobeMapHandle) => {
     mapApi.current = handle;
@@ -429,15 +678,11 @@ export function GlobeClient() {
         if (generation !== operationGeneration.current) return;
         if (cancelled) return;
         if (footprint?.photos.length) {
-          const nextUrls = await createUrlsForPhotos(footprint.photos);
-          if (cancelled) {
-            Object.values(nextUrls).forEach((entry) => {
-              URL.revokeObjectURL(entry.thumb);
-              URL.revokeObjectURL(entry.display);
-            });
-            return;
-          }
-          addUrls(nextUrls);
+          // Covers only: one thumbnail per city bucket, no display blobs. The
+          // rest stream in when a drawer, the lightbox or the pending panel
+          // asks for them via `ensureFor`.
+          await ensureCovers(footprint.photos);
+          if (cancelled) return;
           setPhotos(footprint.photos);
           setStats(footprint.stats ?? derivedStats(footprint.photos.length));
           setIsDemo(false);
@@ -461,7 +706,7 @@ export function GlobeClient() {
     return () => {
       cancelled = true;
     };
-  }, [addUrls, refreshStorage]);
+  }, [ensureCovers, refreshStorage]);
 
   /* ---------------- two-stage clustering → albums ---------------- */
   React.useEffect(() => {
@@ -505,6 +750,14 @@ export function GlobeClient() {
           });
         if (changed) setPhotos(result.photos);
 
+        // A bucket whose cover URL is still missing would render a coverless
+        // marker. The cover ledger makes this a no-op once it has been tried.
+        const missingCovers = result.buckets
+          .filter((bucket) => !bucket.cover)
+          .map((bucket) => bucket.photos[0]?.id)
+          .filter((id): id is string => Boolean(id));
+        if (missingCovers.length) void ensureFor(missingCovers, LEVEL_COVER);
+
         // Time-cluster absorption for GPS-less camera photos.
         if (pending.length) {
           const plan = planPendingPlacement(result.photos, pending);
@@ -513,11 +766,17 @@ export function GlobeClient() {
           );
           const successfullyPlaced = new Set<string>();
           const absorbed: PhotoRecord[] = [];
-          const absorbedUrls: ObjectUrls = {};
+          const absorbedThumbs = new Map<string, Blob>();
+          // Fingerprint → record, built once (first occurrence wins, matching
+          // the per-placement `find` this replaces).
+          const pendingByFingerprint = new Map<string, PendingRecord>();
+          for (const item of pending) {
+            if (!pendingByFingerprint.has(item.fingerprint)) {
+              pendingByFingerprint.set(item.fingerprint, item);
+            }
+          }
           for (const placement of plan.placed) {
-            const record = pending.find(
-              (item) => item.fingerprint === placement.fingerprint,
-            );
+            const record = pendingByFingerprint.get(placement.fingerprint);
             if (!record?.thumb) continue;
             const photo: PhotoRecord = {
               id: record.fingerprint,
@@ -541,11 +800,23 @@ export function GlobeClient() {
               thumbKey: `${record.fingerprint}:thumb`,
               displayKey: `${record.fingerprint}:display`,
             };
-            if (!isDemo) await putGlobePhoto(photo, record.thumb);
+            absorbedThumbs.set(photo.id, record.thumb);
             successfullyPlaced.add(photo.id);
             absorbed.push(photo);
-            const url = pendingUrls[record.fingerprint];
-            if (url) absorbedUrls[photo.id] = { thumb: url, display: url };
+          }
+          if (!isDemo && absorbed.length) {
+            await putGlobePhotos(
+              absorbed.map((photo) => ({
+                photo,
+                thumb: absorbedThumbs.get(photo.id)!,
+              })),
+            );
+          }
+          const absorbedUrls: ObjectUrls = {};
+          for (const [fingerprint, url] of Object.entries(
+            transfer(successfullyPlaced),
+          )) {
+            absorbedUrls[fingerprint] = { thumb: url, display: url };
           }
           setUnplacedClusters(plan.clusters);
           if (successfullyPlaced.size) {
@@ -566,7 +837,7 @@ export function GlobeClient() {
               seen.add(key);
               merged.push(photo);
             }
-            addUrls(absorbedUrls);
+            adopt(absorbedUrls);
             setPending(remaining);
             setPhotos(merged);
             if (!isDemo) {
@@ -594,8 +865,9 @@ export function GlobeClient() {
     placeLang,
     pending,
     clockOffset,
-    pendingUrls,
-    addUrls,
+    adopt,
+    transfer,
+    ensureFor,
   ]);
 
   const clusterIndex = React.useMemo(
@@ -674,13 +946,19 @@ export function GlobeClient() {
   ]);
 
   /* ---------------- drawer / lightbox ---------------- */
-  const openBucket = React.useCallback((bucket: AlbumBucket) => {
-    window.clearTimeout(drawerTimer.current);
-    setDrawerBucket(bucket);
-    setDrawerOpen(true);
-    setLightbox(null);
-    mapApi.current?.focusAlbum(bucket.lng, bucket.lat);
-  }, []);
+  const openBucket = React.useCallback(
+    (bucket: AlbumBucket) => {
+      window.clearTimeout(drawerTimer.current);
+      setDrawerBucket(bucket);
+      setDrawerOpen(true);
+      setLightbox(null);
+      mapApi.current?.focusAlbum(bucket.lng, bucket.lat);
+      // On-demand read: only the drawer's first page, the rest stream in as
+      // the user pages or opens a photo.
+      void ensureFor(bucket.photos.slice(0, DRAWER_PREFETCH).map((p) => p.id));
+    },
+    [ensureFor],
+  );
 
   const closeDrawer = React.useCallback(() => {
     setDrawerOpen(false);
@@ -701,12 +979,31 @@ export function GlobeClient() {
     mapApi.current?.clearPadding();
   }, []);
 
+  /**
+   * id → position, rebuilt only when the list identity changes, so opening a
+   * photo in an open drawer costs one lookup instead of a scan per click.
+   */
+  const orderedIndex = React.useRef<{
+    list: PhotoRecord[] | null;
+    map: Map<string, number>;
+  }>({ list: null, map: new Map() });
+
+  function indexOfPhoto(list: PhotoRecord[], id: string): number {
+    if (orderedIndex.current.list !== list) {
+      const map = new Map<string, number>();
+      list.forEach((entry, index) => {
+        if (!map.has(entry.id)) map.set(entry.id, index);
+      });
+      orderedIndex.current = { list, map };
+    }
+    return orderedIndex.current.map.get(id) ?? 0;
+  }
+
   function openPhoto(photo: PhotoRecord, ordered: PhotoRecord[]) {
-    const index = Math.max(
-      0,
-      ordered.findIndex((entry) => entry.id === photo.id),
-    );
+    const index = indexOfPhoto(ordered, photo.id);
     setLightbox({ photos: ordered, index });
+    const ahead = ordered.slice(index, index + DRAWER_PREFETCH);
+    void ensureFor(ahead.map((entry) => entry.id));
   }
 
   function closeLightbox() {
@@ -714,14 +1011,17 @@ export function GlobeClient() {
   }
 
   function changeLightboxIndex(index: number) {
+    const ahead = lightbox?.photos.slice(index, index + DRAWER_PREFETCH) ?? [];
     setLightbox((current) => (current ? { ...current, index } : null));
+    if (ahead.length) void ensureFor(ahead.map((entry) => entry.id));
   }
 
   /* ---------------- import pipeline ---------------- */
   async function importFiles(input: File[]) {
     if (scanning) return;
+    const scanner = await loadPhotoScanner();
     const candidates = input.filter(
-      (file) => isSupportedFile(file) && !file.name.startsWith("."),
+      (file) => scanner.isSupportedFile(file) && !file.name.startsWith("."),
     );
     if (!candidates.length) {
       toast.error("没有找到支持的图片", {
@@ -750,15 +1050,12 @@ export function GlobeClient() {
         const persisted = await loadGlobeFootprint();
         if (generation !== operationGeneration.current) return;
         base = persisted?.photos ?? [];
-        if (base.length) {
-          const baseUrls = await createUrlsForPhotos(base);
-          addUrls(baseUrls);
-        }
+        if (base.length) await ensureCovers(base);
       } else {
         base = photosRef.current.filter((photo) => !photo.demo);
       }
 
-      const result = await scanPhotoFiles(candidates, {
+      const result = await scanner.scanPhotoFiles(candidates, {
         onProgress: (progress) => {
           setLiveScan({
             stats: progress.stats,
@@ -795,7 +1092,7 @@ export function GlobeClient() {
           }
           const mergedPending = [...byFingerprint.values()];
           setPending(mergedPending);
-          refreshPendingUrls(mergedPending);
+          adoptPending(mergedPending);
           setUnplacedClusters(
             planPendingPlacement([], mergedPending).clusters,
           );
@@ -814,7 +1111,7 @@ export function GlobeClient() {
       // Thumbnail URLs render album covers during clustering. 1280px previews
       // are generated later, only for the first 8 frames of each album.
       result.photos.forEach(({ photo, thumb }) => {
-        const thumbUrl = URL.createObjectURL(thumb);
+        const thumbUrl = create(thumb);
         importedUrls[photo.id] = { thumb: thumbUrl, display: thumbUrl };
       });
 
@@ -829,6 +1126,14 @@ export function GlobeClient() {
         base.map((photo) => [photo.fingerprint ?? photo.id, photo]),
       );
       const merged = [...base];
+      // key → position in `merged`, built once: the loop below used to scan the
+      // whole list per imported file (O(n·m) on a 3000-photo footprint).
+      // First occurrence wins, which is what `findIndex` returned.
+      const mergedIndex = new Map<string, number>();
+      merged.forEach((photo, index) => {
+        const key = photo.fingerprint ?? photo.id;
+        if (!mergedIndex.has(key)) mergedIndex.set(key, index);
+      });
       const updatedIds = new Set<string>();
       let added = 0;
       let updated = 0;
@@ -836,13 +1141,12 @@ export function GlobeClient() {
         const key = entry.photo.fingerprint ?? entry.photo.id;
         const existing = baseByKey.get(key);
         if (existing) {
-          const index = merged.findIndex(
-            (photo) => (photo.fingerprint ?? photo.id) === key,
-          );
-          if (index >= 0) merged[index] = entry.photo;
+          const index = mergedIndex.get(key);
+          if (index !== undefined) merged[index] = entry.photo;
           updated += 1;
           updatedIds.add(entry.photo.id);
         } else {
+          mergedIndex.set(key, merged.length);
           merged.push(entry.photo);
           added += 1;
         }
@@ -866,9 +1170,9 @@ export function GlobeClient() {
       const previewSelections: Array<{ photo: PhotoRecord; file: File }> = [];
       const previewIds = new Set<string>();
       built.buckets.forEach((bucket) => {
-        if (previewIds.size >= MAX_TOTAL_PREVIEWS) return;
-        bucket.photos.slice(0, MAX_PREVIEWS_PER_ALBUM).forEach((photo) => {
-          if (previewIds.size >= MAX_TOTAL_PREVIEWS) return;
+        if (previewIds.size >= scanner.MAX_TOTAL_PREVIEWS) return;
+        bucket.photos.slice(0, scanner.MAX_PREVIEWS_PER_ALBUM).forEach((photo) => {
+          if (previewIds.size >= scanner.MAX_TOTAL_PREVIEWS) return;
           if (previewIds.has(photo.id)) return;
           const entry = scannedById.get(photo.id);
           if (!entry) return;
@@ -886,7 +1190,7 @@ export function GlobeClient() {
         current: 0,
         total: previewSelections.length,
       });
-      const previewResult = await generateDisplayPreviews(previewSelections, {
+      const previewResult = await scanner.generateDisplayPreviews(previewSelections, {
         concurrency: 3,
         onProgress: (preview) => {
           setLiveScan((current) =>
@@ -909,24 +1213,27 @@ export function GlobeClient() {
         if (!display) continue;
         importedUrls[entry.photo.id] = {
           thumb: importedUrls[entry.photo.id]!.thumb,
-          display: URL.createObjectURL(display),
+          display: create(display),
         };
       }
 
       // Persist 240px thumbs for all photos + 1280px previews for
-      // representatives only. Yield between batches to keep the UI smooth.
-      for (let start = 0; start < result.photos.length; start += 8) {
-        const batch = result.photos.slice(start, start + 8);
-        await Promise.all(
+      // representatives only. One transaction per chunk keeps the write count
+      // flat instead of firing two `set()` per photo. Yield between chunks to
+      // keep the UI smooth.
+      const WRITE_CHUNK = 64;
+      for (let start = 0; start < result.photos.length; start += WRITE_CHUNK) {
+        const batch = result.photos.slice(start, start + WRITE_CHUNK);
+        await putGlobePhotos(
           batch.map(({ photo, thumb }) => {
             const display = previewResult.displays.get(photo.id);
             // Fresh non-representative photos: no display operation at all.
             // Updated photos that lost representative status: clear stale key.
-            return putGlobePhoto(
+            return {
               photo,
               thumb,
-              display ?? (updatedIds.has(photo.id) ? null : undefined),
-            );
+              display: display ?? (updatedIds.has(photo.id) ? null : undefined),
+            };
           }),
         );
         const written = Math.min(start + batch.length, result.photos.length);
@@ -940,7 +1247,7 @@ export function GlobeClient() {
               }
             : current,
         );
-        await yieldToMainThread();
+        await scanner.yieldToMainThread();
       }
       const finalStats: ScanStats = {
         ...result.stats,
@@ -948,8 +1255,11 @@ export function GlobeClient() {
         updated,
       };
       await saveGlobeIndex(built.photos, finalStats);
+      // Repeated imports of different folders must not grow the preview store
+      // without bound. Eviction never touches a photo still in this index.
+      await enforceDisplayBudget(built.photos.map((photo) => photo.id));
       if (generation !== operationGeneration.current) return;
-      addUrls(importedUrls);
+      adopt(importedUrls);
       setOriginals((current) => {
         const next = { ...current };
         result.photos.forEach(({ photo, file }) => {
@@ -981,11 +1291,17 @@ export function GlobeClient() {
         setPending((current) => {
           const byId = new Map(current.map((item) => [item.fingerprint, item]));
           for (const item of incoming) byId.set(item.fingerprint, item);
-          const mergedPending = [...byId.values()];
-          void savePendingPhotos(mergedPending);
-          refreshPendingUrls(mergedPending);
-          return mergedPending;
+          return [...byId.values()];
         });
+        // Kept out of the state updater: an updater must stay pure, and
+        // `adoptPending` revokes superseded URLs.
+        const byId = new Map(
+          pending.map((item) => [item.fingerprint, item] as const),
+        );
+        for (const item of incoming) byId.set(item.fingerprint, item);
+        const mergedPending = [...byId.values()];
+        void savePendingPhotos(mergedPending);
+        adoptPending(mergedPending);
       }
 
       await refreshStorage();
@@ -1012,14 +1328,10 @@ export function GlobeClient() {
         },
       );
     } catch (error) {
-      const revoked = new Set<string>();
-      Object.values(importedUrls).forEach((entry) => {
-        for (const url of [entry.thumb, entry.display]) {
-          if (revoked.has(url)) continue;
-          revoked.add(url);
-          URL.revokeObjectURL(url);
-        }
-      });
+      // Anything already adopted stays live; only the URLs built in this call
+      // that never reached `adopt` get dropped, and the owner's ledger makes a
+      // repeated string a no-op.
+      discard(Object.values(importedUrls));
       toast.error("导入中断", {
         description: error instanceof Error ? error.message : "未知错误",
       });
@@ -1112,13 +1424,18 @@ export function GlobeClient() {
         thumbKey: `${item.fingerprint}:thumb`,
         displayKey: `${item.fingerprint}:display`,
       }));
-      const nextUrls: ObjectUrls = {};
-      for (let index = 0; index < records.length; index += 1) {
-        const item = records[index]!;
+      const written = records.flatMap((item, index) => {
         const photo = nextPhotos[index]!;
-        if (item.thumb) await putGlobePhoto(photo, item.thumb);
-        const url = pendingUrls[item.fingerprint];
-        if (url) nextUrls[photo.id] = { thumb: url, display: url };
+        return item.thumb ? [{ photo, thumb: item.thumb }] : [];
+      });
+      await putGlobePhotos(written);
+      // The pending URL keeps living: it is re-registered under the located
+      // photo below, so nothing is revoked and nothing is revoked twice.
+      const nextUrls: ObjectUrls = {};
+      for (const [fingerprint, url] of Object.entries(
+        transfer(records.map((item) => item.fingerprint)),
+      )) {
+        nextUrls[fingerprint] = { thumb: url, display: url };
       }
       const remaining = pending.filter((item) => !ids.has(item.fingerprint));
       const persisted = isDemo ? await loadGlobeFootprint() : null;
@@ -1134,9 +1451,9 @@ export function GlobeClient() {
         await saveGlobeIndex(merged, stats ?? undefined);
         await savePendingPhotos(remaining);
       }
-      addUrls(nextUrls);
+      adopt(nextUrls);
       setPending(remaining);
-      removePendingUrls(ids);
+      releasePending(ids);
       setUnplacedClusters((current) =>
         current.filter((item) => item.id !== cluster.id),
       );
@@ -1204,11 +1521,13 @@ export function GlobeClient() {
       clearGeocodeMemoryCache();
       if (generation !== operationGeneration.current) return;
       const refreshed: PhotoRecord[] = [];
+      const exif = await loadExif();
       for (const photo of photosRef.current) {
         const file = originals[photo.id];
-        let meta: Awaited<ReturnType<typeof extractPhotoMeta>> | null = null;
+        let meta: Awaited<ReturnType<ExifModule["extractPhotoMeta"]>> | null =
+          null;
         if (file && !isManualPlacement(photo)) {
-          meta = await extractPhotoMeta(file);
+          meta = await exif.extractPhotoMeta(file);
         }
         const manual = isManualPlacement(photo);
         refreshed.push({
@@ -1240,12 +1559,12 @@ export function GlobeClient() {
   }
 
   async function handleDirectoryPicker() {
-    if (!supportsDirectoryPicker()) {
+    if (!(await loadPhotoScanner()).supportsDirectoryPicker()) {
       dirInputRef.current?.click();
       return;
     }
     try {
-      const files = await pickDirectoryFiles();
+      const files = await (await loadPhotoScanner()).pickDirectoryFiles();
       if (files === null) return;
       await importFiles(files);
     } catch (error) {
@@ -1261,7 +1580,7 @@ export function GlobeClient() {
   function loadDemo() {
     operationGeneration.current += 1;
     window.clearTimeout(drawerTimer.current);
-    resetUrls();
+    releaseAll();
     setPhotos(demoPhotos);
     setIsDemo(true);
     setStats(null);
@@ -1285,8 +1604,7 @@ export function GlobeClient() {
       await clearPendingPhotos();
       if (generation !== operationGeneration.current) return;
       setPending([]);
-      removePendingUrls(new Set(Object.keys(pendingUrlsRef.current)));
-      resetUrls();
+      releaseAll();
       setOriginals({});
       setPhotos(demoPhotos);
       setIsDemo(true);
@@ -1315,7 +1633,9 @@ export function GlobeClient() {
     if (scanning) return;
     void (async () => {
       try {
-        const files = await filesFromDataTransfer(event.dataTransfer);
+        const files = await (await loadPhotoScanner()).filesFromDataTransfer(
+          event.dataTransfer,
+        );
         await importFiles(files);
       } catch {
         toast.error("拖拽读取失败", {

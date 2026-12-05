@@ -1989,10 +1989,6 @@ export function findArchiveEntry(query: string): AtomArchiveEntry | null {
   return best?.entry ?? null;
 }
 
-export function archiveEntryByKey(key: string): AtomArchiveEntry | null {
-  return ATOM_ARCHIVE.find((entry) => entry.key === key) ?? null;
-}
-
 /** Every known attraction/restaurant name, used by the offline paste parser. */
 export const ARCHIVE_NAME_INDEX = ATOM_ARCHIVE.flatMap((entry) => [
   ...entry.attractions.map((atom) => ({

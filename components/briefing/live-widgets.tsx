@@ -24,12 +24,34 @@ import { cn } from "@/lib/utils";
 
 const BEIJING = "Asia/Shanghai";
 
+/**
+ * A shared one-second tick that stops while the tab is hidden — a backgrounded
+ * briefing page used to keep re-rendering three clocks forever.
+ */
 function useNow(interval = 1000) {
   const [now, setNow] = React.useState<Date | null>(null);
   React.useEffect(() => {
-    setNow(new Date());
-    const timer = window.setInterval(() => setNow(new Date()), interval);
-    return () => window.clearInterval(timer);
+    let timer = 0;
+    const tick = () => setNow(new Date());
+    const stop = () => {
+      if (timer) window.clearInterval(timer);
+      timer = 0;
+    };
+    const start = () => {
+      if (timer || document.visibilityState === "hidden") return;
+      tick();
+      timer = window.setInterval(tick, interval);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") stop();
+      else start();
+    };
+    start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [interval]);
   return now;
 }
@@ -40,17 +62,24 @@ type ClockParts = {
   date: string;
 };
 
+const clockFormatters = new Map<string, Intl.DateTimeFormat>();
+
 function clockParts(timeZone: string, now: Date): ClockParts {
-  const parts = new Intl.DateTimeFormat("zh-CN", {
-    timeZone,
-    hour12: false,
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    month: "long",
-    day: "numeric",
-    weekday: "short",
-  }).formatToParts(now);
+  let formatter = clockFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("zh-CN", {
+      timeZone,
+      hour12: false,
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      month: "long",
+      day: "numeric",
+      weekday: "short",
+    });
+    clockFormatters.set(timeZone, formatter);
+  }
+  const parts = formatter.formatToParts(now);
   const pick = (type: string) =>
     parts.find((part) => part.type === type)?.value ?? "";
   const hour = Number(pick("hour")) % 24;
@@ -61,17 +90,24 @@ function clockParts(timeZone: string, now: Date): ClockParts {
   };
 }
 
+const offsetFormatters = new Map<string, Intl.DateTimeFormat>();
+
 function offsetMinutes(timeZone: string, date: Date) {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    hour12: false,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).formatToParts(date);
+  let formatter = offsetFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hour12: false,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    offsetFormatters.set(timeZone, formatter);
+  }
+  const parts = formatter.formatToParts(date);
   const pick = (type: string) =>
     Number(parts.find((part) => part.type === type)?.value ?? 0);
   const asUtc = Date.UTC(

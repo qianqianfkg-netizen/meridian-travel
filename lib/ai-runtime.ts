@@ -91,17 +91,4 @@ export function isDefaultModelPreset(model?: string | null): boolean {
 }
 
 /** Best-effort hostname extraction for status displays. */
-export function providerHostFor(baseUrl?: string | null): string | undefined {
-  try {
-    return new URL((baseUrl ?? "").trim()).hostname || undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** Mask a secret for display; never returns the full key. */
-export function maskSecret(value?: string | null): string | undefined {
-  const key = (value ?? "").trim();
-  if (!key) return undefined;
-  return `••••••${key.slice(-4)}`;
-}

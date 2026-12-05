@@ -390,6 +390,3 @@ export async function clearRuntimeAiConfig(): Promise<AiEngineStatus> {
   return getAiStatus();
 }
 
-export function aiRuntimeFile() {
-  return dataFilePath(RUNTIME_FILE);
-}

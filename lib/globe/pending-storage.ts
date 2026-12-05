@@ -1,6 +1,6 @@
-import { del, get, keys, set } from "idb-keyval";
+import { get, keys, promisifyRequest } from "idb-keyval";
 import { z } from "zod";
-import { GLOBE_STORAGE_PREFIX } from "@/lib/globe/globe-storage";
+import { GLOBE_STORAGE_PREFIX, globeStore } from "@/lib/globe/globe-storage";
 
 /**
  * GPS-less camera photos waiting for manual placement.
@@ -38,13 +38,13 @@ function pendingThumbKey(id: string) {
 
 export async function loadPendingPhotos(): Promise<PendingRecord[]> {
   try {
-    const raw = await get<unknown>(PENDING_INDEX_KEY);
+    const raw = await get<unknown>(PENDING_INDEX_KEY, globeStore);
     const parsed = PendingIndexSchema.safeParse(raw);
     if (!parsed.success) return [];
     return Promise.all(
       parsed.data.items.map(async (item) => ({
         ...item,
-        thumb: await get<Blob>(pendingThumbKey(item.fingerprint)).catch(
+        thumb: await get<Blob>(pendingThumbKey(item.fingerprint), globeStore).catch(
           () => undefined,
         ),
       })),
@@ -54,38 +54,43 @@ export async function loadPendingPhotos(): Promise<PendingRecord[]> {
   }
 }
 
+/** Index + every thumbnail land in one transaction, so a crash cannot split them. */
 export async function savePendingPhotos(
   items: PendingRecord[],
 ): Promise<void> {
   const clean = items.map(({ thumb: _thumb, ...item }) => item);
-  await set(PENDING_INDEX_KEY, {
+  const index = {
     version: 1 as const,
     items: PendingItemSchema.array().parse(clean),
     updatedAt: new Date().toISOString(),
+  };
+  await globeStore("readwrite", (store) => {
+    store.put(index, PENDING_INDEX_KEY);
+    for (const item of items) {
+      if (item.thumb) store.put(item.thumb, pendingThumbKey(item.fingerprint));
+    }
+    return promisifyRequest(store.transaction);
   });
-  await Promise.all(
-    items.flatMap((item) =>
-      item.thumb
-        ? [set(pendingThumbKey(item.fingerprint), item.thumb)]
-        : [],
-    ),
-  );
 }
 
 export async function clearPendingPhotos(): Promise<void> {
   try {
-    const allKeys = await keys();
-    await Promise.all([
-      del(PENDING_INDEX_KEY).catch(() => undefined),
-      ...allKeys
-        .filter(
-          (key): key is string =>
-            typeof key === "string" && key.startsWith(PENDING_THUMB_PREFIX),
-        )
-        .map((key) => del(key).catch(() => undefined)),
-    ]);
+    const allKeys = await keys(globeStore);
+    const stale = allKeys.filter(
+      (key): key is string =>
+        typeof key === "string" && key.startsWith(PENDING_THUMB_PREFIX),
+    );
+    await globeStore("readwrite", (store) => {
+      store.delete(PENDING_INDEX_KEY);
+      for (const key of stale) store.delete(key);
+      return promisifyRequest(store.transaction);
+    });
   } catch {
-    await del(PENDING_INDEX_KEY).catch(() => undefined);
+    // Last resort: a single delete, still in one transaction.
+    await globeStore("readwrite", (store) => {
+      store.delete(PENDING_INDEX_KEY);
+      return promisifyRequest(store.transaction);
+    }).catch(() => undefined);
   }
 }
 
@@ -95,8 +100,16 @@ export async function removePendingPhotos(ids: string[]): Promise<void> {
   const existing = await loadPendingPhotos();
   const remaining = existing.filter((item) => !remove.has(item.fingerprint));
   if (remaining.length === existing.length) return;
-  await savePendingPhotos(remaining);
-  await Promise.all(
-    ids.map((id) => del(pendingThumbKey(id)).catch(() => undefined)),
-  );
+  const keep = new Set(remaining.map((item) => item.fingerprint));
+  const dropped = [...remove].filter((id) => !keep.has(id));
+  const index = {
+    version: 1 as const,
+    items: remaining.map(({ thumb: _thumb, ...item }) => item),
+    updatedAt: new Date().toISOString(),
+  };
+  await globeStore("readwrite", (store) => {
+    store.put(index, PENDING_INDEX_KEY);
+    for (const id of dropped) store.delete(pendingThumbKey(id));
+    return promisifyRequest(store.transaction);
+  });
 }

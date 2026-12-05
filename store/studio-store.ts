@@ -916,12 +916,4 @@ export function itemsForDay(trip: Trip, day: number) {
   return sortItems(trip.items.filter((item) => item.dayIndex === day));
 }
 
-export function inheritedHotel(trip: Trip, day: number) {
-  return previousHotelForDay(trip, day);
-}
-
-export function tonightHotel(trip: Trip, day: number) {
-  return tonightHotelForDay(trip, day);
-}
-
 export type { DriveLeg };

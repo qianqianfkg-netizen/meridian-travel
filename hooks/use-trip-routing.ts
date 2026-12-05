@@ -18,6 +18,7 @@ export function useTripRouting() {
 
   React.useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     const timer = window.setTimeout(() => {
       const current = useStudioStore.getState().trip;
       const hasRoute = current.items.some((item) => item.geo);
@@ -26,7 +27,7 @@ export function useTripRouting() {
         return;
       }
       setRouting(true);
-      void computeTripRoutes(current)
+      void computeTripRoutes(current, { signal: controller.signal })
         .then((bundles) => {
           if (cancelled) return;
           applyRouting(bundles, false);
@@ -39,6 +40,9 @@ export function useTripRouting() {
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      // Dragging the timeline retriggers this effect rapidly; drop the
+      // superseded route requests instead of letting them all land.
+      controller.abort();
     };
   }, [signature, applyRouting, setRouting]);
 }

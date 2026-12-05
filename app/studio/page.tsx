@@ -16,6 +16,8 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
+const DEFAULT_TRIP_ID = "trip-kyoto-autumn";
+
 export default async function StudioPage({
   searchParams,
 }: {
@@ -28,12 +30,19 @@ export default async function StudioPage({
       (await cookies()).get(PASSCODE_COOKIE)?.value,
       passcode,
     ));
-  const requested = searchParams?.trip;
-  const trip = !unlocked
-    ? makeKyotoTrip()
-    : (requested ? await getTrip(requested) : null) ??
-      (await getTrip("trip-kyoto-autumn")) ??
+  const requested = searchParams?.trip?.trim();
+  let trip = makeKyotoTrip();
+  if (unlocked) {
+    // One read in the common case: only look up the seed trip again when an
+    // explicit id was requested and turned out to be missing.
+    const direct = await getTrip(requested || DEFAULT_TRIP_ID);
+    trip =
+      direct ??
+      (requested && requested !== DEFAULT_TRIP_ID
+        ? await getTrip(DEFAULT_TRIP_ID)
+        : null) ??
       makeKyotoTrip();
+  }
   const storage = storageInfo();
 
   return <StudioClient initialTrip={trip} storageMode={storage.mode} />;

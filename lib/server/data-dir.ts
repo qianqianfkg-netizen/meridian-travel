@@ -60,20 +60,12 @@ export function dataFilePath(name: string): string {
   return path.join(dataDir(), name);
 }
 
-export function isFallbackDataDir(): boolean {
-  return dataDir() === fallbackDataDir();
-}
-
 export function switchToFallbackDataDir(): string {
   cachedDir = fallbackDataDir();
   return cachedDir;
 }
 
 /** Test helper: forget the cached resolution. */
-export function resetDataDirCache(): void {
-  cachedDir = null;
-}
-
 export function isReadOnlyFsError(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException | null | undefined)?.code;
   return (

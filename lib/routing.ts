@@ -378,11 +378,23 @@ export function localRoute(points: Coordinates[], notice?: string): RouteResult 
 
 const routeCache = new Map<string, { at: number; value: RouteResult }>();
 const CACHE_TTL = 5 * 60_000;
+/** Long studio sessions would otherwise grow this map without bound. */
+const ROUTE_CACHE_LIMIT = 200;
 
+function cacheRoute(key: string, value: RouteResult) {
+  routeCache.delete(key);
+  routeCache.set(key, { at: Date.now(), value });
+  while (routeCache.size > ROUTE_CACHE_LIMIT) {
+    const oldest = routeCache.keys().next();
+    if (oldest.done) break;
+    routeCache.delete(oldest.value);
+  }
+}
+
+// Full precision on purpose: a 5-decimal key would let two distinct pin
+// positions share one cached geometry.
 function routeKey(points: Coordinates[]) {
-  return points
-    .map((point) => `${point.lng.toFixed(5)},${point.lat.toFixed(5)}`)
-    .join(";");
+  return points.map((point) => `${point.lng},${point.lat}`).join(";");
 }
 
 /**
@@ -438,14 +450,18 @@ export async function fetchDayRoute(
           ? parsed.legs
           : localRoute(points).legs,
     };
-    routeCache.set(key, { at: Date.now(), value });
+    cacheRoute(key, value);
     return value;
-  } catch {
+  } catch (error) {
+    // A superseded request must not pin an estimate in the cache for 5 minutes.
+    if (options.signal?.aborted && error instanceof DOMException) {
+      throw error;
+    }
     const value = localRoute(
       points,
       "实时路由超过 2.5s，已按球面距离 × 1.3、35km/h 估算。",
     );
-    routeCache.set(key, { at: Date.now(), value });
+    cacheRoute(key, value);
     return value;
   }
 }
@@ -488,7 +504,7 @@ export function buildDayLegs(uniqueStops: RouteStop[], route: RouteResult): DayL
 
 export async function computeTripRoutes(
   trip: Trip,
-  options: { timeoutMs?: number } = {},
+  options: { timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<DayRouteBundle[]> {
   const days = trip.days.map((entry) => entry.index);
   const results = await Promise.all(

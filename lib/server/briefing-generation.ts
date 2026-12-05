@@ -343,10 +343,6 @@ export async function generateCountryBriefing(
   }
 }
 
-export function briefingCacheMode() {
-  return briefingSupabaseConfigured() ? "supabase" : "file";
-}
-
 /* ------------------------------------------------------------------ */
 /* Legacy projection (v0.2 clients / scripts)                          */
 /* ------------------------------------------------------------------ */

@@ -291,9 +291,6 @@ export const countryProfiles: CountryProfile[] = [
   },
 ];
 
-export const countryByCode = (code: string) =>
-  countryProfiles.find((country) => country.code === code) ?? countryProfiles[0]!;
-
 export const fxFallback = {
   CNY: 1,
   JPY: 21.42,

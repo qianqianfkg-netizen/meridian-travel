@@ -23,10 +23,6 @@ export function configuredPasscode(): string {
   return (process.env.APP_ACCESS_PASSCODE ?? "").trim();
 }
 
-export function passcodeRequired(): boolean {
-  return configuredPasscode().length > 0;
-}
-
 /**
  * Constant-time string comparison. Length differences are folded into the
  * accumulator instead of short-circuiting, so timing does not leak length.
@@ -60,17 +56,6 @@ export async function isSessionTokenValid(
 ): Promise<boolean> {
   if (!token || !passcode) return false;
   return constantTimeEqual(token, await passcodeSessionToken(passcode));
-}
-
-export function readCookie(cookieHeader: string | null, name: string): string | undefined {
-  if (!cookieHeader) return undefined;
-  for (const part of cookieHeader.split(";")) {
-    const [rawName, ...rest] = part.split("=");
-    if (rawName?.trim() === name) {
-      return rest.join("=").trim();
-    }
-  }
-  return undefined;
 }
 
 /**

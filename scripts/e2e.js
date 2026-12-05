@@ -86,8 +86,16 @@ async function main() {
     );
 
     await page.getByRole("button", { name: "保存行程" }).click();
-    await page.waitForTimeout(1200);
-    record("save trip", await page.getByText("行程已保存").isVisible());
+    // The save confirmation is a sonner toast; the copy is "已同步云端" (or
+    // "仅保存在本机" when Supabase is unavailable) — there is no "行程已保存"
+    // string in the product.
+    const saveToast = await page
+      .getByText(/已同步云端|仅保存在本机/)
+      .first()
+      .waitFor({ timeout: 15000 })
+      .then(() => true)
+      .catch(() => false);
+    record("save trip", saveToast);
 
     await page.getByRole("button", { name: /票据 OCR/ }).click();
     await page.waitForTimeout(400);
@@ -154,9 +162,12 @@ async function main() {
   // ---------- Globe ----------
   {
     const page = await context.newPage();
-    await page.goto(`${BASE}/globe`, { waitUntil: "domcontentloaded" });
+    // `?e2e=1` arms the globe's debug bridge (`isDebugGlobe()` in
+    // globe-client.tsx); without it `__GLOBE_MAP__` / `__GLOBE_DEBUG__` are
+    // never installed and every waitForFunction below times out.
+    await page.goto(`${BASE}/globe?e2e=1`, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(
-      () => Boolean(window.__GLOBE_MAP__) && window.__GLOBE_DEBUG__?.buckets.length === 6,
+      () => Boolean(window.__GLOBE_MAP__) && window.__GLOBE_DEBUG__?.buckets.length === 7,
       null,
       { timeout: 30000 },
     );

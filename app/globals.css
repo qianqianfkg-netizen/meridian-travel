@@ -1,5 +1,3 @@
-@import "maplibre-gl/dist/maplibre-gl.css";
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -104,16 +102,8 @@
     @apply rounded-2xl border border-border/80 bg-card shadow-card;
   }
 
-  .surface-flat {
-    @apply rounded-2xl border border-border/70 bg-card;
-  }
-
   .eyebrow {
     @apply font-mono text-[10px] uppercase tracking-[0.22em] text-muted-foreground;
-  }
-
-  .hairline {
-    @apply border-border/70;
   }
 
   .noise {
@@ -220,94 +210,12 @@
     box-shadow: inset 0 0 60px 20px hsl(var(--background) / 0.35);
     border-radius: inherit;
   }
-
-  .dotted-divider {
-    background-image: radial-gradient(
-      circle,
-      hsl(var(--muted-foreground) / 0.45) 0.7px,
-      transparent 0.8px
-    );
-    background-size: 6px 6px;
-    background-repeat: repeat-x;
-    height: 1px;
-  }
 }
 
 @layer utilities {
-  .animation-delay-100 {
-    animation-delay: 100ms;
-  }
-  .animation-delay-200 {
-    animation-delay: 200ms;
-  }
-  .animation-delay-300 {
-    animation-delay: 300ms;
-  }
   .writing-vertical {
     writing-mode: vertical-rl;
   }
-}
-
-.meridian-stop {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  transform: translateY(-2px);
-}
-
-.meridian-stop__dot {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  flex: 0 0 24px;
-  border-radius: 999px;
-  background: hsl(var(--card));
-  color: hsl(var(--foreground));
-  border: 1.5px solid hsl(var(--foreground) / 0.75);
-  box-shadow: 0 4px 12px rgba(10, 12, 10, 0.22);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 9px;
-  font-weight: 600;
-  transition: all 0.2s ease;
-}
-
-.meridian-stop__label {
-  max-width: 92px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  border-radius: 5px;
-  background: hsl(var(--card) / 0.9);
-  padding: 2px 5px;
-  color: hsl(var(--foreground));
-  font-size: 8px;
-  letter-spacing: 0.02em;
-  box-shadow: 0 2px 8px rgba(10, 12, 10, 0.12);
-  opacity: 0;
-  transform: translateX(-4px);
-  transition: all 0.2s ease;
-}
-
-.meridian-stop:hover .meridian-stop__label,
-.meridian-stop--active .meridian-stop__label {
-  opacity: 1;
-  transform: translateX(0);
-}
-
-.meridian-stop--active .meridian-stop__dot {
-  background: #d05a42;
-  border-color: #d05a42;
-  color: #fff;
-  transform: scale(1.12);
-}
-
-.meridian-stop:hover .meridian-stop__dot {
-  transform: scale(1.08);
 }
 
 /* ------------------------------------------------------------------ */

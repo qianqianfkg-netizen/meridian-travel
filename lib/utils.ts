@@ -5,16 +5,6 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-export function initials(value: string) {
-  return value
-    .split(/\s+/)
-    .map((part) => part[0])
-    .filter(Boolean)
-    .slice(0, 2)
-    .join("")
-    .toUpperCase();
-}
-
 export function formatNumber(value: number, digits = 0) {
   return new Intl.NumberFormat("zh-CN", {
     maximumFractionDigits: digits,
@@ -60,11 +50,3 @@ export function uid(prefix = "id") {
   return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export function downloadBlob(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = name;
-  anchor.click();
-  URL.revokeObjectURL(url);
-}

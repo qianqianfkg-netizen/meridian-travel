@@ -152,10 +152,6 @@ export async function calibrateAtomCoords<T extends DestinationAtom>(
   return { atoms: next, geocoded };
 }
 
-export function geocodeAvailable() {
-  return process.env.NOMINATIM_DISABLED !== "1";
-}
-
 /**
  * Multi-result Nominatim search used by the hotel slot. Bounded to 2s and
  * silently degrades to the built-in hotel library on failure.

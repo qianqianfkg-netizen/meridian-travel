@@ -282,14 +282,6 @@ export function formatHours(hours: number) {
   return Number.isInteger(hours) ? `${hours}h` : `${hours.toFixed(1)}h`;
 }
 
-export function sentimentSummary(atom: RestaurantAtom) {
-  const positive = atom.sentimentTags.filter(
-    (tag) => tag.sentiment === "positive",
-  ).length;
-  const negative = atom.sentimentTags.length - positive;
-  return { positive, negative };
-}
-
 export function splitSentiments(tags: SentimentTag[]) {
   return {
     positive: tags.filter((tag) => tag.sentiment === "positive"),
@@ -302,7 +294,3 @@ export function shortBestTime(value: string, max = 28) {
   return clean.length > max ? `${clean.slice(0, max)}…` : clean;
 }
 
-export function shortSummary(value: string, max = 64) {
-  const clean = value.replace(/\s+/g, " ").trim();
-  return clean.length > max ? `${clean.slice(0, max)}…` : clean;
-}

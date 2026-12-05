@@ -5,6 +5,9 @@ import maplibregl, {
   type Map as MapLibreMap,
   type StyleSpecification,
 } from "maplibre-gl";
+// Scoped here instead of app/globals.css so /briefing and /journeys never
+// download MapLibre's stylesheet.
+import "maplibre-gl/dist/maplibre-gl.css";
 import type { AlbumBucket, GlobeMarker } from "@/types/globe";
 import { cn } from "@/lib/utils";
 

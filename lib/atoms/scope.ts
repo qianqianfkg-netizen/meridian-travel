@@ -528,27 +528,3 @@ export function alignAtomsToScope<T extends DestinationAtom>(
 /* Backward-compatible token helpers (used by older module code)       */
 /* ------------------------------------------------------------------ */
 
-export function tripScopeTokens(destination: string, country?: string) {
-  const scope = resolveProjectScope({ destination, country });
-  return uniqueStrings([
-    ...scope.countries,
-    scope.focusCity ?? "",
-    scope.focusArea ?? "",
-  ]).map(normaliseKey);
-}
-
-export function atomMatchesScope(
-  atom: DestinationAtom,
-  destination: string,
-  country?: string,
-) {
-  return atomMatchesProjectScope(atom, { destination, country });
-}
-
-export function atomsMatchTripScope(
-  atoms: DestinationAtom[],
-  destination: string,
-  country?: string,
-) {
-  return atoms.some((atom) => atomMatchesScope(atom, destination, country));
-}

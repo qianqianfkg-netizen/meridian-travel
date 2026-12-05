@@ -166,7 +166,3 @@ export function enforceRateLimit(
 }
 
 /** Test/ops helper — never exposed over HTTP. */
-export function resetRateLimitStore() {
-  buckets.clear();
-  tick = 0;
-}

@@ -213,19 +213,3 @@ export async function writeBriefingCache(briefing: CountryBriefing) {
   });
 }
 
-export async function listCachedBriefings(): Promise<CountryBriefing[]> {
-  const file = await readFileCache();
-  return Object.values(file.entries)
-    .flatMap((entry) => {
-      const raw = entry.briefing as Record<string, unknown>;
-      if (
-        typeof raw.image === "string" &&
-        (raw.image.includes("安全占位") || raw.image.includes("placeholder"))
-      ) {
-        return [];
-      }
-      const parsed = CountryBriefingSchema.safeParse(entry.briefing);
-      return parsed.success ? [parsed.data] : [];
-    })
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-}

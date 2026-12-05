@@ -41,6 +41,18 @@ const OsrmResponseSchema = z.object({
 
 type CacheEntry = { expires: number; value: RouteResult };
 const cache = new Map<string, CacheEntry>();
+/** Warm serverless instances are long-lived; keep the map bounded. */
+const CACHE_LIMIT = 200;
+
+function rememberRoute(key: string, entry: CacheEntry) {
+  cache.delete(key);
+  cache.set(key, entry);
+  while (cache.size > CACHE_LIMIT) {
+    const oldest = cache.keys().next();
+    if (oldest.done) break;
+    cache.delete(oldest.value);
+  }
+}
 
 function fallbackRoute(points: Coordinates[], notice: string): RouteResult {
   const stats = routeStats(points);
@@ -70,9 +82,9 @@ function fallbackRoute(points: Coordinates[], notice: string): RouteResult {
 export async function POST(request: NextRequest) {
   try {
     const payload = RouteRequestSchema.parse(await request.json());
-    const key = payload.points
-      .map((point) => `${point.lng.toFixed(4)},${point.lat.toFixed(4)}`)
-      .join(";");
+    // Full precision: rounding to 4 decimals (~11 m) let nearby-but-distinct
+    // stops reuse the wrong geometry.
+    const key = payload.points.map((point) => `${point.lng},${point.lat}`).join(";");
     const hit = cache.get(key);
     if (hit && hit.expires > Date.now()) return ok(hit.value);
 
@@ -111,14 +123,14 @@ export async function POST(request: NextRequest) {
             : undefined,
         source: "osrm",
       });
-      cache.set(key, { expires: Date.now() + 10 * 60_000, value });
+      rememberRoute(key, { expires: Date.now() + 10 * 60_000, value });
       return ok(value);
     } catch {
       const value = fallbackRoute(
         payload.points,
         "实时路由暂不可用，已按球面距离 × 1.3 曲折系数估算。",
       );
-      cache.set(key, { expires: Date.now() + 60_000, value });
+      rememberRoute(key, { expires: Date.now() + 60_000, value });
       return ok(value);
     }
   } catch (error) {

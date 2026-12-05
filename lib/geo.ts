@@ -54,20 +54,3 @@ export function routeStats(points: Coordinates[]) {
   return { distanceKm, durationMin: estimateMinutes(distanceKm) };
 }
 
-export function entityToFeature(entity: GeoEntity) {
-  return {
-    type: "Feature" as const,
-    geometry: {
-      type: "Point" as const,
-      coordinates: [entity.coordinates.lng, entity.coordinates.lat] as [
-        number,
-        number,
-      ],
-    },
-    properties: {
-      id: entity.id,
-      name: entity.name,
-      category: entity.category,
-    },
-  };
-}

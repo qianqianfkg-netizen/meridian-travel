@@ -19,16 +19,8 @@ export function countDays(start: string, end: string) {
   );
 }
 
-export function longDate(value: string) {
-  return format(parseDate(value), "M月d日 EEEE", { locale: zhCN });
-}
-
 export function shortDate(value: string) {
   return format(parseDate(value), "M.d");
-}
-
-export function monthLabel(value: string) {
-  return format(parseDate(value), "yyyy年M月", { locale: zhCN });
 }
 
 export function weekday(value: string) {
@@ -39,47 +31,3 @@ export function dayNumber(value: string) {
   return format(parseDate(value), "dd");
 }
 
-export function clockInZone(timeZone: string, date = new Date()) {
-  return new Intl.DateTimeFormat("zh-CN", {
-    timeZone,
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  }).format(date);
-}
-
-export function timeInZone(timeZone: string, date = new Date()) {
-  return new Intl.DateTimeFormat("zh-CN", {
-    timeZone,
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(date);
-}
-
-export function dateInZone(timeZone: string, date = new Date()) {
-  return new Intl.DateTimeFormat("zh-CN", {
-    timeZone,
-    month: "long",
-    day: "numeric",
-    weekday: "long",
-  }).format(date);
-}
-
-export function offsetLabel(timeZone: string, date = new Date()) {
-  const formatter = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    timeZoneName: "shortOffset",
-  });
-  const part = formatter
-    .formatToParts(date)
-    .find((item) => item.type === "timeZoneName");
-  return part?.value ?? "UTC";
-}
-
-export function minutesBetween(start: string, end: string) {
-  const [startHour = 0, startMinute = 0] = start.split(":").map(Number);
-  const [endHour = 0, endMinute = 0] = end.split(":").map(Number);
-  return endHour * 60 + endMinute - (startHour * 60 + startMinute);
-}

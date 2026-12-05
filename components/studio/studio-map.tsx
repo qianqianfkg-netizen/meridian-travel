@@ -5,6 +5,7 @@ import maplibregl, {
   type Map as MapLibreMap,
   type StyleSpecification,
 } from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
 import { Layers3, Loader2, Map as MapIcon, Moon, Satellite } from "lucide-react";
 import type { RouteResult } from "@/types/schema";
 import type { DayMapEntity } from "@/lib/routing";

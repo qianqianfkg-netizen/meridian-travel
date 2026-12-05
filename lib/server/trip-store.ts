@@ -114,6 +114,24 @@ async function listFromSupabase(): Promise<Trip[]> {
   throw lastError instanceof Error ? lastError : new Error("Supabase trips unavailable");
 }
 
+async function findInSupabase(id: string): Promise<Trip[]> {
+  let lastError: unknown;
+  for (const table of TRIP_TABLES) {
+    try {
+      const rows = await supabaseRequest<Array<{ data: unknown }>>(
+        `${table}?select=data&id=eq.${encodeURIComponent(id)}&limit=1`,
+      );
+      return rows
+        .map((row) => TripSchema.safeParse(row.data))
+        .filter((entry) => entry.success)
+        .map((entry) => entry.data);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("Supabase trips unavailable");
+}
+
 async function upsertSupabase(trip: Trip) {
   let lastError: unknown;
   for (const table of TRIP_TABLES) {
@@ -151,7 +169,15 @@ export async function listTrips(): Promise<Trip[]> {
 }
 
 export async function getTrip(id: string): Promise<Trip | null> {
-  const trips = await listTrips();
+  if (storeMode() === "supabase") {
+    try {
+      const [trip] = await findInSupabase(id);
+      if (trip) return trip;
+    } catch (error) {
+      console.warn("[store] Supabase single-trip read failed, using local file", error);
+    }
+  }
+  const trips = await ensureFile();
   return trips.find((trip) => trip.id === id) ?? null;
 }
 

@@ -25,9 +25,6 @@ function unsplash(id: string, width = 1400): string {
   return `https://images.unsplash.com/photo-${id}?auto=format&fit=crop&w=${width}&q=80`;
 }
 
-export const CURATED_LANDSCAPE_FALLBACKS: readonly string[] =
-  UNSPLASH_PHOTO_IDS.map((id) => unsplash(id));
-
 function hashSeed(seed: string): number {
   let hash = 2166136261;
   for (let index = 0; index < seed.length; index += 1) {

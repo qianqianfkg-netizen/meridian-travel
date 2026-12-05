@@ -9,6 +9,25 @@ const BASE = process.env.BASE_URL ?? "http://127.0.0.1:3000";
 const MOCK_PORT = 4011;
 const MOCK_URL = `http://127.0.0.1:${MOCK_PORT}/v1`;
 
+// Since a717e99 AI credentials only travel as per-request BYOK headers
+// (`AI_RUNTIME_HEADERS` in lib/ai-runtime.ts). The browser stores them in
+// `localStorage` and forwards them from a fetch wrapper, but the bare `call()`
+// helper below is a plain Node fetch, so it has to send them explicitly.
+// Keep in sync with the values typed into the engine dialog further down.
+const BYOK_HEADERS = {
+  "x-meridian-ai-base-url": MOCK_URL,
+  "x-meridian-ai-key": "test-key-1234",
+  "x-meridian-ai-model": "mock-fast",
+  "x-meridian-ai-vision-model": "mock-vision",
+};
+
+const FALLBACK_MOCK_URL = "http://127.0.0.1:4999/v1";
+const BYOK_FALLBACK_HEADERS = {
+  ...BYOK_HEADERS,
+  "x-meridian-ai-base-url": FALLBACK_MOCK_URL,
+  "x-meridian-ai-vision-base-url": FALLBACK_MOCK_URL,
+};
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function waitForMock() {
@@ -152,13 +171,20 @@ async function main() {
     await page.waitForTimeout(2200);
     // A warm `.data/briefings.json` from a previous run must not mask the live
     // path; force one refresh when the page reports a cache hit.
-    if (
-      !((await page.getByTestId("briefing-generation-meta").textContent()) ?? "").includes(
-        "AI REAL-TIME",
-      )
-    ) {
+    const metaSaysLive = async () =>
+      (
+        (await page.getByTestId("briefing-generation-meta").textContent()) ?? ""
+      ).includes("AI REAL-TIME");
+    if (!(await metaSaysLive())) {
+      // A forced refresh runs the full model + Commons + FX round trip, which
+      // routinely exceeds a fixed 2.2s sleep on a cold cache; wait for the
+      // badge instead of guessing.
       await page.getByLabel("强制刷新这篇风物志").click();
-      await page.waitForTimeout(2200);
+      await page
+        .getByTestId("briefing-generation-meta")
+        .filter({ hasText: "AI REAL-TIME" })
+        .waitFor({ timeout: 60000 })
+        .catch(() => {});
     }
     record(
       "live briefing UI",
@@ -174,6 +200,7 @@ async function main() {
     // real Commons photo and today's live FX, not hallucinated values.
     const enriched = await call("/api/briefing", {
       method: "POST",
+      headers: BYOK_HEADERS,
       body: JSON.stringify({ countryName: "阿根廷", forceRefresh: true }),
     });
     const enrichedBriefing = enriched.data?.briefing;
@@ -288,11 +315,21 @@ async function main() {
     await studio.close();
 
     // Fallback path: configured engine offline must switch to Tesseract.
-    await call("/api/ai/config", {
-      method: "POST",
-      body: JSON.stringify({ baseUrl: "http://127.0.0.1:4999/v1" }),
-    });
+    // Repoint the browser BYOK config at a dead port — the engine only lives in
+    // `localStorage` now, so the server-side config route cannot express this.
     const fallbackPage = await context.newPage();
+    await fallbackPage.addInitScript((headers) => {
+      window.localStorage.setItem(
+        "meridian.ai-runtime.v1",
+        JSON.stringify({
+          baseUrl: headers["x-meridian-ai-base-url"],
+          apiKey: headers["x-meridian-ai-key"],
+          model: headers["x-meridian-ai-model"],
+          visionBaseUrl: headers["x-meridian-ai-vision-base-url"],
+          visionModel: headers["x-meridian-ai-vision-model"],
+        }),
+      );
+    }, BYOK_FALLBACK_HEADERS);
     await fallbackPage.goto(`${BASE}/studio`, { waitUntil: "domcontentloaded" });
     await fallbackPage.waitForTimeout(1200);
     await fallbackPage.getByRole("button", { name: /票据 OCR/ }).click();

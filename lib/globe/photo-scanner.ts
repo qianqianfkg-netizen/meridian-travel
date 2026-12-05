@@ -1,5 +1,5 @@
 import type { PhotoRecord } from "@/types/schema";
-import { extractPhotoMeta } from "@/lib/globe/exif";
+import type { PhotoExif } from "@/lib/globe/exif";
 import type { ScanStats } from "@/types/globe";
 
 /** Extensions we accept from folders / drag-drop. */
@@ -420,8 +420,23 @@ type HeaderResult =
   | { kind: "no-gps"; value: PendingMeta }
   | { kind: "failed"; file: string; reason: ImportFailureReason };
 
+/**
+ * `exifr` is ~100 KB of parser the globe never needs until a real import, so
+ * `lib/globe/exif.ts` is loaded on demand and handed down as this shape.
+ */
+type ExifExtractor = (
+  file: File,
+  options?: { timestampOffsetHours?: number },
+) => Promise<PhotoExif>;
+
+async function loadExifExtractor(): Promise<ExifExtractor> {
+  const mod = await import("@/lib/globe/exif");
+  return mod.extractPhotoMeta;
+}
+
 async function analyzeHeader(
   file: File,
+  extractPhotoMeta: ExifExtractor,
   offsetHours = 0,
 ): Promise<HeaderResult> {
   if (file.size > MAX_FILE_BYTES) {
@@ -565,11 +580,16 @@ export async function scanPhotoFiles(
   /* ---------- STEP 1: header-only EXIF triage ---------- */
   const headerTotal = candidates.length;
   let headerDone = 0;
+  // Loaded once per scan, not once per file: the module cache makes repeat
+  // calls free, and hoisting keeps the first batch from waiting serially.
+  const extractPhotoMeta = await loadExifExtractor();
   for (let start = 0; start < candidates.length; start += HEADER_CONCURRENCY) {
     if (signal?.aborted) break;
     const batch = candidates.slice(start, start + HEADER_CONCURRENCY);
     const results = await Promise.all(
-      batch.map((file) => analyzeHeader(file, timestampOffsetHours)),
+      batch.map((file) =>
+        analyzeHeader(file, extractPhotoMeta, timestampOffsetHours),
+      ),
     );
     for (const result of results) {
       stats.scanned += 1;

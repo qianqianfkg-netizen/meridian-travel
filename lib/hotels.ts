@@ -295,25 +295,3 @@ export function findHotelByName(name: string): HotelPlace | null {
   );
 }
 
-export function toHotelPlace(input: {
-  name: string;
-  address?: string;
-  lat: number;
-  lng: number;
-  city?: string;
-  country?: string;
-  source?: "library" | "nominatim" | "manual";
-}): HotelPlace {
-  return {
-    id: `hotel-${normalise(input.name).slice(0, 24) || "custom"}`,
-    name: input.name,
-    nameEn: input.name,
-    city: input.city ?? "",
-    country: input.country ?? "",
-    countryCode: "XX",
-    address: input.address ?? "",
-    lat: input.lat,
-    lng: input.lng,
-    aliases: [],
-  };
-}

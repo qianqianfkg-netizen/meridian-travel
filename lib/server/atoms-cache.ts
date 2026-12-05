@@ -252,6 +252,3 @@ export async function writeAtomsCache(
   });
 }
 
-export function atomsCacheFile() {
-  return dataFilePath(CACHE_FILE);
-}
