@@ -5,6 +5,35 @@
 
 ---
 
+## [1.0.1] · 2026-12 · 三轮审计整改（安全 → 稳定性 → 性能瘦身）
+
+v1.0.0 封版后按审计清单做了三轮整改。功能与视觉零变更，红线（四卡单行、纯文字首章、并集读取、三条 Vercel 铁律）全部保持。
+
+### 第 1 轮 `a717e99` · 安全与一致性
+
+- **BYOK 密钥隔离**：AI Key 只经请求头 / `lib/ai-runtime.ts`，不写 `.data`、不加 `NEXT_PUBLIC_` 前缀；`/api/ai/status` 只返回来源（`env` / `runtime` / `none`），不回显密钥。
+- **口令边界补全**：配置 `APP_ACCESS_PASSCODE` 后，行程 GET、`/studio` 与 `/journeys` 的 SSR、以及全部 AI 路由都经 `middleware.ts` 校验；未配置时 fail-open，本地与 E2E 不受影响。
+- **行囊墓碑删除**：删除写 `meridian:trips:tombstones:v1`，读取走 `mergeTripsWithTombstones`，不再用「列表里没有」表达删除；保存分「云端成功 / 本地成功」四种回执分别提示。
+- **E2E 沙盒隔离**：`scripts/e2e-sandbox.js` 在 `os.tmpdir()` 另起 `MERIDIAN_DATA_DIR`，剔除全部外网凭据，工作区 `.data/` 永不触碰。
+
+### 第 2 轮 `e35165b` · 稳定性与算法
+
+- **55 秒共享预算**：`createAiDeadline(55_000)` 贯穿风物志多段生成，外网单请求仍 2.5–4 s，留 5 s 给 Vercel 60 s 上限收尾；reasoning 失控照旧降级重试。
+- **城市级二分聚类**：经纬度按 2 位小数截断（`Math.trunc`）再查地名，`cityKeyOf` 做规范化城市键；锚点按时间排序后二分传播，200 张跨 6 城只需 3–6 次请求。
+- **地球导入一致性**：指纹去重覆盖时间簇吸附路径；切语言只清非 demo 照片；EXIF 自切片渐进扫窗真正落地（64 KB → 512 KB）。
+- **启动器加固**：`启动 Meridian.command` 改 `/api/health` 身份校验，`.data/` 改原子备份。
+
+### 第 3 轮 · 性能与仓库瘦身
+
+- **字体 42.30 MiB → 0.03 MiB**：`public/fonts/` 的 3 份完整 Noto Serif SC `.ttf`（44,353,536 B）换成 `@fontsource-variable/noto-serif-sc` 的 **101 个 WOFF2 分片**（可变字重 200–900，构建期不联网、运行期零 Google 请求），另加 3 个约 11 KB 的稀有字补充分片（34 字，含 `龗` U+9F97）。族名 `"Noto Serif SC"` 与变量 `--font-display-serif` 保持不变。
+- **行程读取**：`getTrip(id)` 改为 Supabase 按 `id` 精确过滤（`?select=data&id=eq.<id>&limit=1`），不再全表拉 JSONB 后内存筛选；`/studio` 不再同一次渲染读两遍完整行程；`/journeys` 复用 SSR 首屏数据，不为水合再打一次全量 `/api/trips`，被动刷新（`focus` / `visibilitychange` / `storage`）加 30 s 节流与 in-flight 去重。
+- **地球相册**：启动只读照片索引与各城市代表封面，点开相册或待落位面板时才按需取缩略图 / 预览 Blob；IndexedDB 写入合并为批量事务；预览 Blob 有容量预算淘汰；ObjectURL 所有权集中管理（含待落位 URL，卸载统一释放），迁移时显式交接，绝不在 state updater 内 `revoke`。
+- **包体与世界时钟**：`maplibre-gl` 的 CSS 从 `app/globals.css` 下沉到实际用地图的两个组件，非地图页首载 CSS 变小；行囊非首屏封面 `loading="lazy"`；`Intl.DateTimeFormat` 按时区缓存，页面不可见时暂停每秒 tick。
+- **路线**：拖拽重算用 `AbortController` 取消过期请求，客户端与服务端缓存均设 200 条上限（FIFO），键改为精确经纬度，避免不同点位复用同一路径几何。
+- **死代码清理**：删除 `hooks/use-route.ts`、`components/studio/ai-atoms-dialog.tsx`、`components/studio/library-panel.tsx`（`categoryMeta` 抽到 `lib/studio/category-meta.ts`）、`MapPanel` 别名，以及 60 余个零引用导出、`ai-generation.ts` / `ai-prompts.ts` 的旧 `generateBriefing` / `generateAtoms` 分支、`globals.css` 中无引用的旧样式类；`completeSingle` 与其归一化辅助、真实文本心跳、Tavily 路径全部保留。
+
+---
+
 ## [1.0.0] · 2026-11-18 · 生产封版
 
 Meridian 从「四个能跑的模块」收敛为一个**可交付的生产版本**。这一版的重点不是加功能，而是把四个月迭代里踩过的坑固化成约束，交给下一个接手的人。
