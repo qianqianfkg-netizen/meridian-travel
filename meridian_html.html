@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MERIDIAN · 经纬与长夜 — 产品功能导览</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Noto+Sans+SC:wght@300;400;500&family=Noto+Serif+SC:wght@600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-primary: #0c0c0b;
+      --bg-card: #151513;
+      --bg-elevated: #1d1c19;
+      --text-primary: #f2efe9;
+      --text-secondary: #a8a296;
+      --text-muted: #6e685f;
+      --accent-amber: #d4a359;
+      --accent-amber-dim: rgba(212, 163, 89, 0.14);
+      --border-subtle: rgba(242, 239, 233, 0.09);
+    }
+
+    body {
+      background-color: var(--bg-primary);
+      color: var(--text-primary);
+      font-family: 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif;
+      overflow-x: hidden;
+      selection-background-color: var(--accent-amber);
+    }
+
+    .font-serif-display {
+      font-family: 'Noto Serif SC', serif;
+      font-style: normal;
+    }
+
+    .font-mono-code {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    /* Subtle grid background */
+    .meridian-grid {
+      background-image: 
+        linear-gradient(to right, rgba(242, 239, 233, 0.03) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(242, 239, 233, 0.03) 1px, transparent 1px);
+      background-size: 64px 64px;
+    }
+
+    .amber-glow {
+      background: radial-gradient(circle at 50% 0%, rgba(212, 163, 89, 0.14) 0%, rgba(12, 12, 11, 0) 70%);
+    }
+
+    .card-surface {
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      transition: all 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .card-surface:hover {
+      border-color: rgba(212, 163, 89, 0.45);
+      transform: translateY(-2px);
+      box-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.7);
+    }
+
+    .tag-pill {
+      background-color: var(--accent-amber-dim);
+      color: var(--accent-amber);
+      border: 1px solid rgba(212, 163, 89, 0.25);
+    }
+
+    @keyframes pulse-slow {
+      0%, 100% { opacity: 0.35; }
+      50% { opacity: 0.9; }
+    }
+    .animate-pulse-slow {
+      animation: pulse-slow 4s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body class="meridian-grid antialiased selection:bg-[#d4a359] selection:text-black">
+
+  <!-- Top Navigation Bar -->
+  <header class="sticky top-0 z-50 backdrop-blur-md bg-[#0c0c0b]/85 border-b border-white/10">
+    <div class="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <span class="w-2.5 h-2.5 rounded-full bg-[#d4a359] shadow-[0_0_12px_#d4a359]"></span>
+        <span class="font-mono-code tracking-[0.25em] text-sm font-medium text-[#f2efe9]">MERIDIAN</span>
+        <span class="text-xs text-[#6e685f] hidden sm:inline">| 经纬与长夜 · 功能全览</span>
+      </div>
+      <nav class="flex items-center gap-6 text-xs font-mono-code tracking-wider text-[#a8a296]">
+        <a href="#briefing" class="hover:text-[#d4a359] transition-colors">01. 风物志</a>
+        <a href="#studio" class="hover:text-[#d4a359] transition-colors">02. 造物台</a>
+        <a href="#journeys" class="hover:text-[#d4a359] transition-colors">03. 我的行囊</a>
+        <a href="#globe" class="hover:text-[#d4a359] transition-colors">04. 地球相册</a>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Hero Section -->
+  <section class="relative pt-24 pb-20 px-6 amber-glow border-b border-white/10">
+    <div class="max-w-5xl mx-auto">
+      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full tag-pill font-mono-code text-xs tracking-widest uppercase mb-8">
+        <span>EDITION v1.0 · TRAVEL LIFECYCLE WORKBENCH</span>
+      </div>
+      
+      <h1 class="font-serif-display text-4xl sm:text-6xl font-bold tracking-tight leading-[1.2] text-[#f2efe9] mb-6">
+        每一道经纬线，<br class="hidden sm:inline" />都穿过一段漫长的昨日。
+      </h1>
+      
+      <p class="text-base sm:text-lg text-[#a8a296] max-w-3xl leading-[1.9] font-light mb-10">
+        我们总是在出发前被无数的碎片淹没：收藏夹里落灰的攻略、相册里散落的机票截图、地图上不知先后顺序的图钉。
+        <strong class="text-[#f2efe9] font-normal">Meridian</strong> 为独立行者而建——在这里，远方先是一本可以深读的人文地理志，随后化作一颗颗可自由编排的旅行原子，最终在你的私人星球上沉淀为永不褪色的坐标。
+      </p>
+
+      <!-- Quick Feature Matrix Pills -->
+      <div class="flex flex-wrap gap-2.5 pt-2">
+        <span class="px-3.5 py-1.5 rounded bg-white/[0.04] border border-white/10 text-xs text-[#d4a359] font-mono-code">✦ Deep Dive 四章深度人文</span>
+        <span class="px-3.5 py-1.5 rounded bg-white/[0.04] border border-white/10 text-xs text-[#f2efe9]">✦ 多国合并创建路线</span>
+        <span class="px-3.5 py-1.5 rounded bg-white/[0.04] border border-white/10 text-xs text-[#f2efe9]">✦ 一键抓取景点与地道餐厅</span>
+        <span class="px-3.5 py-1.5 rounded bg-white/[0.04] border border-white/10 text-xs text-[#f2efe9]">✦ 复制文本一键识别导入</span>
+        <span class="px-3.5 py-1.5 rounded bg-white/[0.04] border border-white/10 text-xs text-[#f2efe9]">✦ 机票/车票 OCR 视图导入</span>
+        <span class="px-3.5 py-1.5 rounded bg-white/[0.04] border border-white/10 text-xs text-[#f2efe9]">✦ 原子化表格拖拽 & 实时路线预览</span>
+        <span class="px-3.5 py-1.5 rounded bg-white/[0.04] border border-white/10 text-xs text-[#f2efe9]">✦ 100% 本地隐私 3D 地球相册</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Chapter 01: Briefing -->
+  <section id="briefing" class="py-20 px-6 border-b border-white/10">
+    <div class="max-w-6xl mx-auto">
+      <div class="flex flex-col md:flex-row md:items-end justify-between mb-12 gap-4">
+        <div>
+          <p class="font-mono-code text-xs tracking-[0.25em] text-[#d4a359] uppercase mb-3">01 / WORLD BRIEFING · 国家风物志</p>
+          <h2 class="font-serif-display text-3xl sm:text-4xl font-bold text-[#f2efe9]">
+            在风景的背面，阅读一片土地的来路。
+          </h2>
+        </div>
+        <p class="text-sm text-[#a8a296] max-w-md leading-relaxed">
+          拒绝千篇一律的打卡清单。在尚未降落之前，先用一本高定独立杂志的深度，与那片陌生的土地交换眼神。
+        </p>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+        <!-- Card 1 -->
+        <div class="card-surface rounded-xl p-6 flex flex-col justify-between">
+          <div>
+            <span class="font-mono-code text-[11px] text-[#d4a359] tracking-widest uppercase">FIRST GLIMPSE · 初见山河</span>
+            <h3 class="font-serif-display text-xl font-bold mt-2 mb-3 text-[#f2efe9]">山河的惊鸿一瞥，与文明的石刻轮廓</h3>
+            <p class="text-sm text-[#a8a296] leading-relaxed">
+              精选 4~6 幅高定地标视觉海报，采用「一图 + 一句文学注脚」的克制排版，三秒钟捕捉一个国度最不可替代的灵魂切片。
+            </p>
+          </div>
+          <div class="mt-6 pt-4 border-t border-white/5 flex items-center justify-between text-xs font-mono-code text-[#6e685f]">
+            <span>ICONIC HIGHLIGHTS</span>
+            <span>01</span>
+          </div>
+        </div>
+
+        <!-- Card 2 -->
+        <div class="card-surface rounded-xl p-6 flex flex-col justify-between">
+          <div>
+            <span class="font-mono-code text-[11px] text-[#d4a359] tracking-widest uppercase">DEEP DIVE · 深度速写</span>
+            <h3 class="font-serif-display text-xl font-bold mt-2 mb-3 text-[#f2efe9]">四幕长卷与复古地形视窗</h3>
+            <p class="text-sm text-[#a8a296] leading-relaxed">
+              横跨「山川与疆域」「当下镜像」「历史回响」「未来十字路口」四章长文。内嵌暖金复古地形图视窗与宗教人口比例，看清山脉走向与文明肌理。
+            </p>
+          </div>
+          <div class="mt-6 pt-4 border-t border-white/5 flex items-center justify-between text-xs font-mono-code text-[#6e685f]">
+            <span>4 CHAPTERS + TERRAIN</span>
+            <span>02</span>
+          </div>
+        </div>
+
+        <!-- Card 3 -->
+        <div class="card-surface rounded-xl p-6 flex flex-col justify-between">
+          <div>
+            <span class="font-mono-code text-[11px] text-[#d4a359] tracking-widest uppercase">CULINARY · 寻味人间</span>
+            <h3 class="font-serif-display text-xl font-bold mt-2 mb-3 text-[#f2efe9]">地道餐厅推荐与风味图谱</h3>
+            <p class="text-sm text-[#a8a296] leading-relaxed">
+              从京都木町巷尾的百年居酒屋，到博斯普鲁斯海峡边的铜壶咖啡。不仅呈现传统名菜，更严选值得专程造访的在地餐厅，让味蕾比脚步更早抵达。
+            </p>
+          </div>
+          <div class="mt-6 pt-4 border-t border-white/5 flex items-center justify-between text-xs font-mono-code text-[#6e685f]">
+            <span>LOCAL GASTRONOMY</span>
+            <span>03</span>
+          </div>
+        </div>
+
+        <!-- Card 4 -->
+        <div class="card-surface rounded-xl p-6 flex flex-col justify-between">
+          <div>
+            <span class="font-mono-code text-[11px] text-[#d4a359] tracking-widest uppercase">FIELD TOOLBOX · 地面锚点</span>
+            <h3 class="font-serif-display text-xl font-bold mt-2 mb-3 text-[#f2efe9]">降落之前，先校准当地的晨昏与日常</h3>
+            <p class="text-sm text-[#a8a296] leading-relaxed">
+              实时双时区钟表、双向汇率换算器、签证政策、插座制式、小费潜规则与当地文化禁忌——所有现实锚点一屏备齐。
+            </p>
+          </div>
+          <div class="mt-6 pt-4 border-t border-white/5 flex items-center justify-between text-xs font-mono-code text-[#6e685f]">
+            <span>LIVE WIDGETS</span>
+            <span>04</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Chapter 02: Studio (Core Highlight) -->
+  <section id="studio" class="py-20 px-6 border-b border-white/10 bg-[#10100e]">
+    <div class="max-w-6xl mx-auto">
+      <div class="mb-14">
+        <p class="font-mono-code text-xs tracking-[0.25em] text-[#d4a359] uppercase mb-3">02 / ATELIER STUDIO · 造物工作台</p>
+        <h2 class="font-serif-display text-3xl sm:text-4xl font-bold text-[#f2efe9] mb-4">
+          把漫长的远征，拆解为指尖可自由编排的「旅行原子」。
+        </h2>
+        <p class="text-sm sm:text-base text-[#a8a296] max-w-3xl leading-relaxed">
+          告别在十几个网页与表格之间来回切换的焦躁。在造物工作台，无论是跨国长线、零散攻略文字还是手机里的机票截图，都能瞬间坍缩为秩序井然的行程蓝图。
+        </p>
+      </div>
+
+      <!-- 6 Studio Superpowers Grid -->
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        
+        <!-- Feature 1: Multi-country -->
+        <div class="card-surface rounded-xl p-7">
+          <div class="w-10 h-10 rounded-lg tag-pill flex items-center justify-center font-mono-code text-sm mb-5">01</div>
+          <h3 class="font-serif-display text-xl font-bold text-[#f2efe9] mb-2.5">支持多国合并创建路线</h3>
+          <p class="text-sm text-[#a8a296] leading-[1.8]">
+            想走一趟「法国 + 意大利」的文艺复兴走廊，或是「老挝 + 柬埔寨」的湄公河慢船？一键勾选多国发起联游，工作台顶部自动生成<strong class="text-[#f2efe9] font-normal">多国作用域胶囊</strong>，切换丝滑，素材库智能隔离不串扰。
+          </p>
+        </div>
+
+        <!-- Feature 2: One-click Attraction & Restaurant Fetch -->
+        <div class="card-surface rounded-xl p-7">
+          <div class="w-10 h-10 rounded-lg tag-pill flex items-center justify-center font-mono-code text-sm mb-5">02</div>
+          <h3 class="font-serif-display text-xl font-bold text-[#f2efe9] mb-2.5">一键抓取景点与周边餐厅</h3>
+          <p class="text-sm text-[#a8a296] leading-[1.8]">
+            支持<strong class="text-[#f2efe9] font-normal">国家、城市街区、具体单点地标</strong>三级颗粒度检索。输入“京都岚山”或“伏见稻荷大社”，系统不仅精准抓取目标坐标，还会顺带为你挖掘出周边高分的隐秘景点与地道餐厅原子。
+          </p>
+        </div>
+
+        <!-- Feature 3: Copy-paste route import -->
+        <div class="card-surface rounded-xl p-7">
+          <div class="w-10 h-10 rounded-lg tag-pill flex items-center justify-center font-mono-code text-sm mb-5">03</div>
+          <h3 class="font-serif-display text-xl font-bold text-[#f2efe9] mb-2.5">复制路线一键识别导入</h3>
+          <p class="text-sm text-[#a8a296] leading-[1.8]">
+            看到别人写好的长篇游记或凌乱的群聊路书？直接<strong class="text-[#f2efe9] font-normal">复制粘贴整段文本</strong>，AI 解析引擎会自动提炼出其中的每日停靠点、游览顺序与美食推荐，一键拆解并导入为标准化的行程时间轴。
+          </p>
+        </div>
+
+        <!-- Feature 4: Ticket OCR -->
+        <div class="card-surface rounded-xl p-7">
+          <div class="w-10 h-10 rounded-lg tag-pill flex items-center justify-center font-mono-code text-sm mb-5">04</div>
+          <h3 class="font-serif-display text-xl font-bold text-[#f2efe9] mb-2.5">机票 / 车票 OCR 一键视图导入</h3>
+          <p class="text-sm text-[#a8a296] leading-[1.8]">
+            无需手动录入繁琐的航班时刻。拖入你的<strong class="text-[#f2efe9] font-normal">登机牌、电子客票或火车票图片</strong>，OCR 视觉引擎将自动识别航班/车次、出发抵达时间、航站楼与座位号，生成高颜值拟真票根卡片直接嵌入当日行程。
+          </p>
+        </div>
+
+        <!-- Feature 5: Atomic Table Drag & Drop -->
+        <div class="card-surface rounded-xl p-7">
+          <div class="w-10 h-10 rounded-lg tag-pill flex items-center justify-center font-mono-code text-sm mb-5">05</div>
+          <h3 class="font-serif-display text-xl font-bold text-[#f2efe9] mb-2.5">原子化表格拖动规划线路</h3>
+          <p class="text-sm text-[#a8a296] leading-[1.8]">
+            每一处古迹、每一家餐厅、每一程交通都是一颗独立的「旅行原子」。在结构化表格中，你可以<strong class="text-[#f2efe9] font-normal">跨天拖拽、上下调序、自由增删</strong>，像谱写乐章一样推演出最从容的每日节奏。
+          </p>
+        </div>
+
+        <!-- Feature 6: Real-time Daily Route Preview -->
+        <div class="card-surface rounded-xl p-7">
+          <div class="w-10 h-10 rounded-lg tag-pill flex items-center justify-center font-mono-code text-sm mb-5">06</div>
+          <h3 class="font-serif-display text-xl font-bold text-[#f2efe9] mb-2.5">实时预览当天路线轨迹</h3>
+          <p class="text-sm text-[#a8a296] leading-[1.8]">
+            当你在左侧表格挪动任意一颗原子，右侧的交互式地图会<strong class="text-[#f2efe9] font-normal">实时重绘当天的空间连线与动线顺序</strong>。有没有走冤枉路、餐厅离下午的景点有多远，在地图上一眼便知。
+          </p>
+        </div>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- Chapter 03 & 04: Journeys & Globe -->
+  <section class="py-20 px-6 border-b border-white/10">
+    <div class="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-10">
+      
+      <!-- Journeys -->
+      <div id="journeys" class="card-surface rounded-2xl p-8 sm:p-10 flex flex-col justify-between">
+        <div>
+          <p class="font-mono-code text-xs tracking-[0.25em] text-[#d4a359] uppercase mb-3">03 / MY JOURNEYS · 我的行囊</p>
+          <h2 class="font-serif-display text-2xl sm:text-3xl font-bold text-[#f2efe9] mb-4 leading-snug">
+            “行囊里装的不是路途，是即将与你重逢的异乡。”
+          </h2>
+          <p class="text-sm text-[#a8a296] leading-[1.9] mb-6">
+            那些被串联起的街角、车次与落脚的灯火，都已在此静候。在造物台精心打磨的每一条单国或跨国路线，都会化作带有定制封面的私人馆藏。支持一键生成<strong class="text-[#f2efe9] font-normal">纯净只读路书</strong>用于打印或分享给旅伴，也能随时重新推门回到造物台继续雕琢。
+          </p>
+        </div>
+        <div class="pt-6 border-t border-white/10 flex flex-wrap gap-3 text-xs font-mono-code text-[#a8a296]">
+          <span class="px-3 py-1 rounded bg-white/5">✦ 跨国路书归档</span>
+          <span class="px-3 py-1 rounded bg-white/5">✦ 只读打印视图</span>
+          <span class="px-3 py-1 rounded bg-white/5">✦ 随时二次修订</span>
+        </div>
+      </div>
+
+      <!-- Globe Album -->
+      <div id="globe" class="card-surface rounded-2xl p-8 sm:p-10 flex flex-col justify-between relative overflow-hidden">
+        <div>
+          <p class="font-mono-code text-xs tracking-[0.25em] text-[#d4a359] uppercase mb-3">04 / GLOBE ALBUM · 地球相册</p>
+          <h2 class="font-serif-display text-2xl sm:text-3xl font-bold text-[#f2efe9] mb-4 leading-snug">
+            归来之后，在私人星球上点亮你走过的漫漫长夜。
+          </h2>
+          <p class="text-sm text-[#a8a296] leading-[1.9] mb-6">
+            旅行并未在返程落地时终结。选择你电脑中的旅行照片文件夹，系统会在本地直接解析照片 EXIF 中的经纬度与时间，在 3D 地球仪上点亮属于你的记忆星群。<strong class="text-[#f2efe9] font-normal">100% 零云端上传（本地 IndexedDB 沙盒缓存）</strong>，数千张原片流畅流转，你的私人记忆只属于你自己。
+          </p>
+        </div>
+        <div class="pt-6 border-t border-white/10 flex flex-wrap gap-3 text-xs font-mono-code text-[#a8a296]">
+          <span class="px-3 py-1 rounded bg-white/5">✦ EXIF 经纬度自动聚类</span>
+          <span class="px-3 py-1 rounded bg-white/5">✦ 100% 本地隐私零上传</span>
+          <span class="px-3 py-1 rounded bg-white/5">✦ 3D 地球空间导览</span>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- Footer / BYOK Note -->
+  <footer class="py-16 px-6 text-center">
+    <div class="max-w-3xl mx-auto">
+      <div class="inline-block px-4 py-1.5 rounded-full bg-white/[0.04] border border-white/10 text-xs font-mono-code text-[#d4a359] mb-6">
+        BRING YOUR OWN KEY · 开放与隐私并重
+      </div>
+      <p class="text-sm text-[#a8a296] leading-relaxed mb-8">
+        Meridian 内置 10 国深度全息档案与 60+ 精选旅行原子，开箱即享完整交互体验。<br />
+        如需召唤 AI 探索第 11 个任意国度、识别粘贴攻略或智能抓取新坐标，只需点击页面右上角状态指示灯，填入你自己的 API Key（仅加密存储于你本机浏览器中）。
+      </p>
+      <p class="font-serif-display text-lg text-[#f2efe9] mb-2">
+        愿你在经纬交错的人间，既有随时推门出发的果决，也有读懂一片土地的耐心。
+      </p>
+      <p class="font-mono-code text-xs text-[#6e685f] tracking-widest uppercase mt-6">
+        MERIDIAN (TERRAMIND) · v1.0 PRODUCTION RELEASE
+      </p>
+    </div>
+  </footer>
+
+</body>
+</html>
